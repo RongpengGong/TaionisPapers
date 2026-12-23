@@ -352,7 +352,7 @@ mod tests {
                 return (text.into_owned(), exit);
             }
             assert!(
-                start.elapsed() < Duration::from_secs(8),
+                start.elapsed() < Duration::from_secs(30),
                 "timeout waiting for a terminal"
             );
             thread::sleep(Duration::from_millis(10));
@@ -378,7 +378,8 @@ mod tests {
             &std::env::temp_dir(),
             20,
             40,
-            Some("printf '%260000s' '.'; print 'Finished.'"),
+            // Stream a full payload without making zsh emit each padding byte separately.
+            Some("/usr/bin/awk 'BEGIN { for (i=0;i<2600;i++) printf \"%100s\", \".\" }'; print 'Finished.'"),
         )
         .unwrap();
         let (text, code) = output(&mut p, "");

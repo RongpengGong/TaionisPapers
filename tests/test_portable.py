@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import time
 import zipfile
@@ -67,7 +68,9 @@ def test_transfer_and_reversible_selection(library, config, registry):
     assert (report["matching"], report["total"], report["recovered"]) == (2, 2, 1)
     result = portable.create(config, registry, PASSWORD)
     path = portable.package(config, result["name"])
-    assert result["pdfs"] == 2 and path.stat().st_mode & 0o077 == 0
+    assert result["pdfs"] == 2 and path.is_file()
+    if os.name == "posix":  # Windows stat does not expose ACLs as group/other bits.
+        assert path.stat().st_mode & 0o077 == 0
     data = path.read_bytes()
     for word in (b"secret-ingest-hash", b"First note", b"papers/demo", b"item.pdf", PASSWORD.encode(), b"machine-secret"):
         assert word not in data
