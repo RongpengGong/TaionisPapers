@@ -178,6 +178,11 @@
     }
     $("sq_money").textContent = `$${run.spent_usd.toFixed(3)}` + (run.cap_usd > 0 ? ` / $${run.cap_usd.toFixed(2)}` : "") + ` · ${t("{n} 次调用").replace("{n}", run.calls)}`;
     $("sq_msg").textContent = run.message || "";
+    if ($("sq_resume")) {
+      $("sq_resume").hidden = run.status !== "stopped";
+      $("sq_resume").dataset.updated = run.updated_at;
+      $("sq_resume").disabled = !!run.cap_usd && run.spent_usd >= run.cap_usd;
+    }
     if ($("sq_stop")) $("sq_stop").hidden = !["queued", "running"].includes(run.status);
     board();
     liveStrip(run);
@@ -239,6 +244,12 @@
     $("sq_text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); send(); } });
     $("sq_cap").addEventListener("change", async () => { try { await post(`/api/squads/${id}/cap`, { cap_usd: $("sq_cap").value }); poll(); } catch (err) { await window.pmAlert(err.message); } });
   }
+  $("sq_resume")?.addEventListener("click", async () => {
+    const updated_at = $("sq_resume").dataset.updated;
+    if (!await window.pmDialog(t("继续未完成的任务？已完成的步骤会保留。中断的请求可能已经计费，重试可能再次计费。"))) return;
+    try { await post("/api/squads/" + id + "/resume", {updated_at, confirmed:true}); await poll(); }
+    catch (err) { await window.pmAlert(err.message); }
+  });
   $("sq_stop")?.addEventListener("click", async () => { try { await post(`/api/squads/${id}/stop`, {}); poll(); } catch (err) { await window.pmAlert(err.message); } });
   poll();
 })();

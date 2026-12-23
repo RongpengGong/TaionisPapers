@@ -98,7 +98,7 @@
     if (!fresh) return;
     $("#summary-text").innerHTML = turn.html; linkSources($("#summary-text"));
     $("#mr-pin-state").textContent = t("已更新");
-    for (const b of root.querySelectorAll("[data-talk=carry]")) b.hidden = false;
+    for (const b of root.querySelectorAll("[data-talk=carry],[data-wb-minutes]")) b.hidden = false;
     if (!$("#summary-editor").open) $("#manual-summary").value = turn.text;
     $("#mr-pin").open = true;
   }
@@ -236,7 +236,7 @@
       const items = [{ label: person.name + (person.model ? " · " + modelName(person) : "") }], li = [...root.querySelectorAll("#room-assignments li")].find(l => l.dataset.who === person.name);
       if (input && li) items.push({ text: person.key ? t("直接问这位成员") : t("直接问 AI 主持"), run: () => ask(li) });
       if (person.task) items.push({ text: t("查看分工…"), run: duties });
-      if (all) items.push({ text: t("更换模型…"), run: () => open(person, "model") });
+      if (all) items.push({ text: t("更换模型…"), run: () => open(person, "model") }, ...window.pmExcludeModel(person.model, () => { loading = null; loadModels().catch(() => {}); refresh(); }));
       if (person.key) items.push({ text: t("换个头像…"), run: () => open(person, "face") });
       if (all && person.key && people.length > 1) items.push("-", { text: t("移出会议"), danger: true, run: async () => {
         if (!await window.pmConfirm(t("把这位成员移出会议？已有的发言会保留。"))) return;

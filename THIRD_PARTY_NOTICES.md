@@ -3,6 +3,25 @@
 PaperMap depends on the following open-source components. Their licenses apply to those components;
 the full license texts ship with each package.
 
+## Native desktop, library, job queue and search
+
+The desktop host uses [Tauri](https://github.com/tauri-apps/tauri) and its
+[dialog and opener plugins](https://github.com/tauri-apps/plugins-workspace)
+(MIT or Apache-2.0). The macOS quit handler uses [objc2](https://github.com/madsmtm/objc2)
+(MIT) with objc2-app-kit and dispatch2 (Zlib, Apache-2.0 or MIT).
+
+The core uses [PyO3](https://github.com/PyO3/pyo3) (MIT or Apache-2.0) and
+[crc32fast](https://github.com/srijs/rust-crc32fast) (MIT or Apache-2.0).
+Desktop builds include Cargo package versions, source links and upstream
+license files from the build in `licenses/RUST-NOTICES.txt`.
+
+
+The optional functions in `native/matcher.rs` and `native/rank.rs` use the Rust standard library.
+The optional adapter in `native/phrase.c` uses the SQLite extension headers provided
+by the build environment and the same SQLite runtime as Python.
+Desktop builds include the toolchain's `COPYRIGHT-library.html` in the
+`licenses` directory when that file is provided by the installed Rust toolchain.
+
 ## Python packages (installed with PaperMap)
 
 | Package | License | Notes |
@@ -22,7 +41,7 @@ the full license texts ship with each package.
 | [python-multipart](https://github.com/Kludex/python-multipart) | Apache-2.0 | |
 | [PyJWT](https://github.com/jpadilla/pyjwt) | MIT | |
 | [pyobjc-framework-Vision](https://github.com/ronaldoussoren/pyobjc) | MIT | macOS only, on-device OCR |
-| [pywebview](https://github.com/r0x0r/pywebview) | BSD-3-Clause | desktop window (optional extra) |
+| [pywebview](https://github.com/r0x0r/pywebview) | BSD-3-Clause | compatibility window (optional extra) |
 | [pystray](https://github.com/moses-palmer/pystray) | LGPL-3.0 | tray icon (optional extra) |
 | [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU (HPND) | (optional extra) |
 

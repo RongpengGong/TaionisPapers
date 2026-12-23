@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from .. import excluded_models
 from ..registry import Registry, now_iso
 from . import models, store
 
@@ -76,8 +77,7 @@ _running = threading.Lock()
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
+    registry.ensure_schema(SCHEMA)
 
 
 def eval_settings(config) -> dict:
@@ -85,6 +85,7 @@ def eval_settings(config) -> dict:
     sources = [s for s in (raw.get("sources") or DEFAULT_SOURCES) if isinstance(s, dict) and str(s.get("url", "")).startswith("http")]
     evaluator = [{"model": str(c["model"]), "effort": str(c.get("effort") or "")}
                  for c in (raw.get("evaluator") or []) if isinstance(c, dict) and c.get("model")]
+    evaluator = excluded_models.candidates(config, evaluator)
     return {"evaluator": evaluator or default_evaluator(config),
             "sources": sources, "notes": str(raw.get("notes") or "")[:20000], "auto": bool(raw.get("auto", True))}
 

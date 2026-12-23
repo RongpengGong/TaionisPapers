@@ -1,0 +1,26 @@
+{# Both feeds show the same translation and the same collapsed, source-verifiable abstract. #}
+{% macro status(brief=false) -%}
+{% if tr_lang %}
+<p class="muted small tr-tr-note" id="tr-tr-note" data-running="{{ 1 if tr_running else 0 }}" {% if brief and not tr_running %}hidden{% endif %} data-compact="{{ 1 if brief else 0 }}" data-retry="{{ 1 if tr_retry else 0 }}">
+  {% if not brief %}{{ _("题目和摘要由「翻译服务」里的默认服务自动翻译（只发送公开的题目和摘要）。") }}{% endif %}
+  <span data-tr-running role="status" {{ '' if tr_running else 'hidden' }}>{{ _("正在翻译…") }}</span>
+  <span data-tr-retry hidden>{{ _("部分译文暂不可用，可先查看原文。") }}
+    <button class="ghost-btn" type="button" title="{{ _('题目和摘要由「翻译服务」里的默认服务自动翻译（只发送公开的题目和摘要）。') }}">{{ _("重试翻译") }}</button>
+  </span>
+</p>
+{% endif %}
+{%- endmacro %}
+
+{% macro title(c) -%}
+{% if tr_lang %}<p class="tr-title-tr" data-tr-title data-tr-sig="{{ c.display_sig }}" lang="{{ tr_lang }}"
+    {% if c.tr_pending %}data-tr-pending{% endif %} {{ '' if c.title_tr else 'hidden' }}>{{ c.title_tr }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro abstract(c) -%}
+{% if c.abstract and c.abstract.strip() %}<details class="tr-abs">
+  <summary>{{ _("摘要") }}</summary>
+  {% if tr_lang and c.abstract_tr %}<p class="tr-abs-tr" lang="{{ tr_lang }}" data-tr-abs>{{ c.abstract_tr }}</p>
+  <details class="tr-abs-orig"><summary class="small muted">{{ _("原文") }}</summary><p lang="en">{{ c.abstract }}</p></details>
+  {% else %}<p lang="en" data-abs-orig>{{ c.abstract }}</p>{% endif %}
+</details>{% endif %}
+{%- endmacro %}

@@ -79,7 +79,9 @@ def _anchors(paras, data_revision, pdf, config, page_count):
 
     if data_revision and all(valid(p) for p in paras):
         return [(p["page"], p["endPage"]) for p in paras]
-    extracted = translate.paragraphs(pdf, ocr.cache_for(pdf, config.data_dir), automatic_ocr=False)
+    from . import pdf_tasks
+
+    extracted = pdf_tasks.run(translate.paragraphs, pdf, ocr.cache_for(pdf, config.data_dir), automatic_ocr=False)
     if [p["src"] for p in paras] == [p["src"] for p in extracted]:
         return [(p["page"], p["endPage"]) for p in extracted]
     if not data_revision:

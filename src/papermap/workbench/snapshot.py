@@ -56,7 +56,7 @@ def walk(folder: Path):
             yield p.relative_to(folder).as_posix()
 
 
-def take(folders: list[str], dest: Path) -> dict:
+def take(folders: list[str], dest: Path, *, cancelled=None) -> dict:
     """Snapshot every folder into ``dest/<index>/``; writes ``dest/manifest.json``."""
     dest.mkdir(parents=True, exist_ok=True)
     manifest = {"folders": [], "files": 0, "copied_bytes": 0}
@@ -64,6 +64,8 @@ def take(folders: list[str], dest: Path) -> dict:
         root = Path(folder)
         entries = {}
         for rel in walk(root):
+            if cancelled and cancelled():
+                raise InterruptedError("cancelled")
             manifest["files"] += 1
             if manifest["files"] > MAX_FILES:
                 raise TooLarge(f"more than {MAX_FILES} files")
@@ -100,6 +102,10 @@ def changes(dest: Path) -> list[dict]:
                 if st.st_size != size or (st.st_mtime_ns != mtime
                                           and not filecmp.cmp(root / rel, dest / str(i) / rel, shallow=False)):
                     out.append({"folder": i, "path": f["path"], "rel": rel, "change": "modified"})
+    for entry in out:
+        if entry["change"] != "deleted":
+            st = (Path(entry["path"]) / entry["rel"]).stat()
+            entry["stamp"] = [st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns]
     return out
 
 
@@ -134,9 +140,12 @@ def restore(dest: Path, only: list[tuple[int, str]] | None = None) -> list[dict]
             kept.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(target, kept)
         else:
-            tmp = target.with_name(target.name + ".papermap-restore")
-            _copy(_safe(dest / str(c["folder"]), c["rel"]), tmp)
-            os.replace(tmp, target)
+            import tempfile
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=target.parent, prefix=".papermap-restore-") as work:
+                tmp = Path(work) / "copy"
+                _copy(_safe(dest / str(c["folder"]), c["rel"]), tmp)
+                os.replace(tmp, target)
         done.append(c)
     return done
 

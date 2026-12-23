@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from . import __version__
+from .kb_writer import atomic_write
 
 REPO = "RongpengGong/TaionisPapers"
 RELEASES = f"https://github.com/{REPO}/releases"
@@ -24,7 +25,11 @@ _lock = threading.Lock()
 
 
 def _ver(tag: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in re.findall(r"\d+", tag or "")[:3]) or (0,)
+    """Only a stable tag can drive the notification or a GitHub destination."""
+    match = re.fullmatch(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", tag) if isinstance(tag, str) else None
+    if not match or any(n.startswith("0") and len(n) > 1 for n in match.groups()):
+        return (0,)
+    return tuple(map(int, match.groups()))
 
 
 def enabled(config) -> bool:
@@ -38,10 +43,17 @@ def state(config) -> dict:
         st = {}
     if not isinstance(st, dict):
         st = {}
-    latest = st.get("latest") if isinstance(st.get("latest"), str) else ""
+    latest = st.get("latest", "")
+    if _ver(latest) == (0,):
+        st.pop("latest", None)
+        latest = ""
+    if latest:
+        latest = st["latest"] = latest.removeprefix("v")
     st["current"] = __version__
     st["newer"] = bool(latest) and _ver(latest) > _ver(__version__)
-    st.setdefault("url", RELEASES)
+    # Treat a downloaded cache the same way as an unverified API response.
+    if not latest or st.get("url") not in (f"{RELEASES}/tag/v{latest}", f"{RELEASES}/tag/{latest}"):
+        st["url"] = RELEASES
     return st
 
 
@@ -61,16 +73,18 @@ def check(config, force: bool = False, client: httpx.Client | None = None) -> di
                 r = c.get(API, headers={"User-Agent": "TaionisPapers-update-check", "Accept": "application/vnd.github+json"})
                 r.raise_for_status()
                 body = r.json()
-            if not isinstance(body, dict) or not body.get("tag_name"):
-                raise ValueError("Missing release tag")
-            st.update(latest=str(body["tag_name"]).lstrip("v"), url=body.get("html_url") or RELEASES)
+            if (not isinstance(body, dict) or body.get("draft") or body.get("prerelease")
+                    or _ver(body.get("tag_name")) == (0,)):
+                raise ValueError("Expected a stable PaperMap release tag")
+            tag = body["tag_name"]
+            st.update(latest=tag.removeprefix("v"), url=f"{RELEASES}/tag/{tag}")
             st["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             st.pop("error", None)
         except (httpx.HTTPError, ValueError) as exc:
             st["error"] = str(exc)[:200]
             st["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         keep = {k: st[k] for k in ("latest", "url", "checked_at", "error") if k in st}
-        (config.data_dir / STATE).write_text(json.dumps(keep), "utf-8")
+        atomic_write(config.data_dir / STATE, json.dumps(keep))
         return state(config)
 
 

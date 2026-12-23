@@ -1,54 +1,100 @@
 {% extends "base.html" %}
+{% import "_candidate_translation.html" as translation with context %}
 {% block title %}{{ _("新文献 - Taionis Papers") }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/tracking-network.css?v={{ static_v }}">{% endblock %}
 {% block content %}
-<div class="tracking" id="tracking" data-status="{{ status }}">
+<div class="tracking" id="tracking" data-status="{{ status }}" data-focus="{{ 1 if focused else 0 }}" data-read="{{ 1 if include_read else 0 }}">
   <div class="tr-head">
     <h1>{{ _("新文献") }}</h1>
     <span class="grow"></span>
     <span class="muted small" id="tr-last">{% if last_run %}{{ _("上次检查") }} {{ last_run[:16]|replace('T', ' ') }} UTC{% else %}{{ _("还没有检查过") }}{% endif %}</span>
+    {% if not request.state.remote %}
+    <a class="ghost-btn" href="/tracking/brief">{{ _("科研情报") }}</a>
+    <button type="button" class="ghost-btn" id="tr-network-open" data-tr-init disabled aria-expanded="false" aria-controls="tr-network">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
+      {{ _("来源与补查") }}{% if recovery.pending %}<span class="tr-net-pending">{{ recovery.pending }}</span>{% endif %}
+    </button>
+    {% endif %}
     <button type="button" id="tr-run" {{ 'disabled' if running }}>{{ _("检查中…") if running else _("立即检查") }}</button>
   </div>
-  <p class="muted small">{{ _("围绕你自己的文献库追踪新论文：你的学科、引用了你库里论文的新文章、关注的作者，以及证据缺口。每天自动检查一次；关机几天后再打开，会从每个来源上次成功的位置补查。同一篇被多个来源或订阅发现只出现一次，并列出推荐理由。这里只是「值得一读」的提醒：点「收进试读区」先读一读，觉得好再收录到文献库，不好就丢掉。") }}</p>
-  {% if tr_lang %}<p class="muted small tr-tr-note" id="tr-tr-note" data-running="{{ 1 if tr_running else 0 }}">{{ _("题目和摘要由「翻译服务」里的默认服务自动翻译（只发送公开的题目和摘要）。") }}<span data-tr-running {{ '' if tr_running else 'hidden' }}> {{ _("正在翻译…") }}</span></p>{% endif %}
+  {% if not request.state.remote %}
+    {% include "_tracking_network.html" %}
+    <p class="small tr-live" id="tr-live" role="status" hidden></p>
+  {% endif %}
+  {{ translation.status(brief=true) }}
   {% if not settings.enabled %}<div class="notice">{{ _("新文献追踪已在设置中关闭，不会自动检查。") }}</div>{% endif %}
 
+  {% set scope = '&lens=' ~ (lens.id if lens else 0) ~ ('&all=1' if show_all else '') ~ ('&origin=' ~ origin if origin else '') %}
+  {% set focus_url = '/tracking?focus=1' ~ scope %}
+  {% set score_filter = ('&min=' ~ min_score if min_score else '') %}
   <div class="tr-lensbar">
-    <label>{{ _("视角") }} <select id="tr-lens" title="{{ _("按某个 AI 筛选视角的打分排序；免费得分来自引用、作者、缺口和学科") }}">
-      <option value="">{{ _("无视角") }}</option>
-      {% for l in lenses %}<option value="{{ l.id }}" {{ 'selected' if lens and lens.id == l.id }}>{{ _("AI 视角：") }}{{ l.name }}</option>{% endfor %}
-    </select></label>
-    {% if lens %}<label>{{ _("只看") }} <select id="tr-min">
-      <option value="0">{{ _("全部") }}</option>
-      {% for n in (4, 6, 8) %}<option value="{{ n }}" {{ 'selected' if min_score == n }}>≥ {{ n }} {{ _("分") }}</option>{% endfor %}
-    </select></label>{% endif %}
-    {% if digest %}<a class="small" href="#tr-weekly">{{ _("本周简报") }}</a>{% endif %}
-    {% if lens %}<a class="small" href="#tr-scoring">{{ _("打分") }}</a>{% endif %}
-    <span class="grow"></span>
-    <button type="button" class="ghost-btn" id="tr-lens-open">{{ _("AI 筛选") }}{% if screen.enabled %} · {{ _("已开") }}{% else %} · {{ _("已关") }}{% endif %}</button>
+    <div class="tr-filters">
+      <label for="tr-lens"><span>{{ _("视角") }}</span>
+        <select id="tr-lens" data-tr-init disabled title="{{ _("按某个 AI 筛选视角的打分排序；免费得分来自引用、作者、缺口和学科") }}">
+          <option value="">{{ _("全部视角") if focused else _("无视角") }}</option>
+          {% for l in lenses %}<option value="{{ l.id }}" {{ 'selected' if lens and lens.id == l.id }}>{{ _("AI 视角：") }}{{ l.name }}</option>{% endfor %}
+        </select>
+      </label>
+      {% if lens or focused %}<label for="tr-min"><span>{{ _("只看") }}</span>
+        <select id="tr-min" data-tr-init disabled>
+          {% if not focused %}<option value="0">{{ _("全部") }}</option>{% endif %}
+          {% for n in ((6, 8) if focused else (4, 6, 8)) %}<option value="{{ n }}" {{ 'selected' if min_score == n }}>≥ {{ n }} {{ _("分") }}</option>{% endfor %}
+        </select>
+      </label>{% endif %}
+      <label for="tr-origin"><span>{{ _("来源筛选") }}</span>
+        <select id="tr-origin" data-tr-init disabled>
+          <option value="">{{ _("全部来源") }}</option>
+          <option value="europepmc" {{ 'selected' if origin == 'europepmc' }}>{{ _("Europe PMC 补查") }}</option>
+          <option value="pmid" {{ 'selected' if origin == 'pmid' }}>{{ _("含 PMID 的候选") }}</option>
+        </select>
+      </label>
+    </div>
+    <div class="tr-tools">
+      {% if digest %}<a href="#tr-weekly">{{ _("本周简报") }}</a>{% endif %}
+      {% if lens %}<a href="#tr-scoring">{{ _("打分") }}</a>{% endif %}
+      <button type="button" class="ghost-btn" id="tr-lens-open" data-tr-init disabled>{{ _("AI 筛选") }}{% if screen.enabled %} · {{ _("已开") }}{% else %} · {{ _("已关") }}{% endif %}</button>
+    </div>
   </div>
-  <div class="tr-tabs" role="tablist">
-    {% for k, v in statuses.items() if k != 'wanted' or counts.get(k) or status == k %}<a class="tr-tab {{ 'on' if k == status }}" data-tr-status="{{ k }}" href="/tracking?status={{ k }}{% if lens %}&amp;lens={{ lens.id }}{% if min_score %}&amp;min={{ min_score }}{% endif %}{% endif %}">{{ v }}<i>{{ counts.get(k, 0) }}</i></a>{% endfor %}
-  </div>
+  <nav class="tr-tabs" aria-label="{{ _('新文献') }}">
+    {% if can_focus %}<a class="tr-tab tr-focus-tab {{ 'on' if focused }}" data-tr-focus {{ 'aria-current=page' if focused }} href="{{ focus_url }}{{ score_filter if min_score == 8 else '' }}"><span aria-hidden="true">✦</span> {{ _("AI 精选") }}</a>{% endif %}
+    {% for k, v in statuses.items() if k != 'wanted' or counts.get(k) or status == k %}
+      {% set selected = k == status and not focused %}
+      <a class="tr-tab {{ 'on' if selected }}" data-tr-status="{{ k }}" {{ 'aria-current=page' if selected }}
+        href="/tracking?status={{ k }}{{ scope }}{{ score_filter if not focused else '' }}">{{ v }}<i>{{ counts.get(k, 0) }}</i></a>
+    {% endfor %}
+  </nav>
 
+  {% if focused %}
+    <div class="tr-brief small">
+      <span>{{ _("每组最多 {n} 篇，按已有 AI 评分排序。未打分的论文仍在「新的」里。", n=page_size) }}</span>
+      <a href="{{ focus_url }}{{ score_filter }}{{ '' if include_read else '&read=1' }}" data-tr-show-read>{{ _("隐藏已读") if include_read else _("显示已读") }}</a>
+    </div>
+  {% elif status == 'new' and folded and not offset %}<p class="tr-folded small">
+    {% if show_all %}{{ _("正在显示全部候选，包括 {n} 篇放了两周以上、各项得分都低的。", n=folded) }} <a href="/tracking?status=new&amp;lens={{ lens.id if lens else 0 }}&amp;min={{ min_score }}{% if origin %}&amp;origin={{ origin }}{% endif %}">{{ _("收起它们") }}</a>
+    {% else %}{{ _("收起了 {n} 篇：放了两周以上、各项得分都低。只是不显示，没有替你标「不感兴趣」。", n=folded) }} <a href="/tracking?status=new&amp;lens={{ lens.id if lens else 0 }}&amp;min={{ min_score }}{% if origin %}&amp;origin={{ origin }}{% endif %}&amp;all=1">{{ _("也显示") }}</a>{% endif %}</p>{% endif %}
   <div class="tr-body">
   <div class="tr-list">
-  {% if status == 'new' and folded and not offset %}<p class="tr-folded small">
-    {% if show_all %}{{ _("正在显示全部候选，包括 {n} 篇放了两周以上、各项得分都低的。", n=folded) }} <a href="/tracking?status=new&amp;lens={{ lens.id if lens else 0 }}&amp;min={{ min_score }}">{{ _("收起它们") }}</a>
-    {% else %}{{ _("收起了 {n} 篇：放了两周以上、各项得分都低。只是不显示，没有替你标「不感兴趣」。", n=folded) }} <a href="/tracking?status=new&amp;lens={{ lens.id if lens else 0 }}&amp;min={{ min_score }}&amp;all=1">{{ _("也显示") }}</a>{% endif %}</p>{% endif %}
   {% for c in items %}
   <article class="tr-card" data-cand="{{ c.id }}" id="cand-{{ c.id }}">
     <div class="tr-card-head">
-      {% if c.ai %}<span class="tr-ai {{ 'stale' if c.ai.stale }}" title="{{ _("AI 视角「") }}{{ lens.name }}{{ _("」的打分") }}{% if c.ai.stale %}{{ _("（视角改过，待重打）") }}{% endif %}">AI {{ "%.0f"|format(c.ai.score) }}</span>{% endif %}
-      <span class="tr-score" title="{{ _("免费打分：引用库内论文、关注作者、缺口、学科；模型精排分也计入") }}">{{ "%.1f"|format(c.score) }}</span>
+      {% if c.ai %}<span class="tr-ai {{ 'stale' if c.ai.stale }}" title="{{ _("AI 视角「") }}{{ c.ai_lens if focused else lens.name }}{{ _("」的打分") }}{% if c.ai.stale %}{{ _("（视角改过，待重打）") }}{% endif %}">AI {{ "%.0f"|format(c.ai.score) }}</span>{% endif %}
+      {% if focused %}<span class="tr-topic">{{ c.ai_lens }}</span>{% else %}
+      <span class="tr-score" title="{{ _("免费打分：引用库内论文、关注作者、缺口、学科；模型精排分也计入") }}">{{ "%.1f"|format(c.score) }}</span>{% endif %}
       {% if c.is_preprint %}<span class="tr-badge pre">{{ _("预印本") }}</span>{% endif %}
       {% if c.oa_urls %}<span class="tr-badge oa">{{ _("有开放获取 PDF") }}</span>{% endif %}
       <span class="grow"></span>
+      {% if origin and c.pmid %}<span class="muted small">PMID {{ c.pmid }}</span>{% endif %}
       <span class="muted small">{{ c.pub_date or c.year or '' }} · {{ c.sources|join(' + ') }}</span>
     </div>
     <h3 class="tr-title">{% if c.landing %}<a href="{{ c.landing }}" target="_blank" rel="noopener">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</h3>
-    {% if tr_lang %}<p class="tr-title-tr" data-tr-title {{ '' if c.title_tr else 'hidden' }}>{{ c.title_tr }}</p>{% endif %}
-    <p class="muted small">{{ c.authors[:4]|join(', ') }}{% if c.authors|length > 4 %} {{ _("等") }}{% endif %}{% if c.journal %} · <em>{{ c.journal }}</em>{% endif %}{% if c.doi %} · {{ c.doi }}{% endif %}</p>
-    <ul class="tr-reasons">
+    {{ translation.title(c) }}
+    <p class="muted small">{{ c.authors[:4]|join(', ') }}{% if c.authors|length > 4 %} {{ _("等") }}{% endif %}{% if c.journal %}{% if c.authors %} · {% endif %}<em>{{ c.journal }}</em>{% endif %}{% if c.doi %}{% if c.journal or c.authors %} · {% endif %}{{ c.doi }}{% endif %}</p>
+    {% if focused %}
+    <p class="tr-why"><b>{{ _("入选理由") }}</b> {{ c.ai.reason }}{% if c.ai.matched %} <span class="muted">· {{ _("对应问题：") }}{{ c.ai.matched }}</span>{% endif %}</p>
+    <div class="tr-evidence">
+    {% if c.reasons or c.model_reason %}<details class="tr-more small"><summary>{{ _("其他推荐依据") }}</summary>{% endif %}
+    {% endif %}
+    {% if not focused or c.reasons or c.model_reason %}<ul class="tr-reasons">
       {% for r in c.reasons %}
       <li data-kind="{{ r.kind }}">
         {% if r.kind == 'cites' %}{{ r.text }} {{ r.n }} {{ _("篇：") }}{% for p in r.papers %}<a href="/?id={{ p.id }}">{{ p.first_author or '' }} {{ p.year or '' }}</a>{% if not loop.last %}、{% endif %}{% endfor %}
@@ -56,43 +102,47 @@
         {% else %}{{ r.text }}：{{ r.label }} <span class="muted">（{{ r.sources|join(' + ') }}）</span>{% endif %}
       </li>
       {% endfor %}
-      {% if c.ai and c.ai.reason %}<li data-kind="ai">{{ _("AI 视角：") }}{{ c.ai.reason }}{% if c.ai.matched %} <span class="muted">· {{ _("对应问题：") }}{{ c.ai.matched }}</span>{% endif %}{% if c.ai.stale %} <span class="muted">{{ _("（视角改过，待重打）") }}</span>{% endif %}</li>{% endif %}
+      {% if not focused and c.ai and c.ai.reason %}<li data-kind="ai">{{ _("AI 视角：") }}{{ c.ai.reason }}{% if c.ai.matched %} <span class="muted">· {{ _("对应问题：") }}{{ c.ai.matched }}</span>{% endif %}{% if c.ai.stale %} <span class="muted">{{ _("（视角改过，待重打）") }}</span>{% endif %}</li>{% endif %}
       {% if c.model_reason %}<li data-kind="model">{{ _("模型：") }}{{ c.model_reason }} <span class="muted">（{{ "%.0f"|format(c.model_score) }}/10）</span></li>{% endif %}
-    </ul>
-    {% if c.abstract %}<details class="tr-abs"><summary>{{ _("摘要") }}</summary>
-      {% if tr_lang and c.abstract_tr %}<p class="tr-abs-tr" data-tr-abs>{{ c.abstract_tr }}</p>
-      <details class="tr-abs-orig"><summary class="small muted">{{ _("原文") }}</summary><p lang="en">{{ c.abstract }}</p></details>
-      {% else %}<p lang="en" data-abs-orig>{{ c.abstract }}</p>{% endif %}
-    </details>{% endif %}
+    </ul>{% endif %}
+    {% if focused and (c.reasons or c.model_reason) %}</details>{% endif %}
+    {{ translation.abstract(c) }}
+    {% if focused %}</div>{% endif %}
     <div class="tr-actions">
+      {% if focused %}<button type="button" class="ghost-btn" data-tr-init disabled data-tr-mark="{{ c.token }}" data-on="{{ 0 if c.read else 1 }}"
+        title="{{ _('与整个文献库的科研情报共用已读标记') }}">{{ _("标为未读") if c.read else _("我看过了") }}</button>{% endif %}
       {% if c.status == 'imported' %}{% if c.in_trial %}<a class="ghost-btn" href="/?c=trial&amp;id={{ c.paper_id }}">{{ _("在试读区打开") }}</a>{% else %}<a class="ghost-btn" href="/?id={{ c.paper_id }}">{{ _("在文献库中打开") }}</a>{% endif %}
       {% else %}
-      {% set trial_btn %}<button type="button" {{ 'class=secondary' if trial_settings.take_in_to == 'library' }} data-tact="take" data-dest="trial" title="{{ _("找合法的开放获取 PDF 先放进试读区：可以读、翻译、记笔记，但还不分类、不进学科页；读完再决定收录还是丢掉") }}">{{ _("收进试读区") }}</button>{% endset %}
-      {% set lib_btn %}<button type="button" {{ 'class=secondary' if trial_settings.take_in_to != 'library' }} data-tact="take" data-dest="library" title="{{ _("找合法的开放获取 PDF，直接收录到文献库（分类并加入学科页）") }}">{{ _("直接收录") }}</button>{% endset %}
+      {% set trial_btn %}<button type="button" {{ 'class=secondary' if trial_settings.take_in_to == 'library' }} data-tr-init disabled data-tact="take" data-dest="trial" title="{{ _("找合法的开放获取 PDF 先放进试读区：可以读、翻译、记笔记，但还不分类、不进学科页；读完再决定收录还是丢掉") }}">{{ _("收进试读区") }}</button>{% endset %}
+      {% set lib_btn %}<button type="button" {{ 'class=secondary' if trial_settings.take_in_to != 'library' }} data-tr-init disabled data-tact="take" data-dest="library" title="{{ _("找合法的开放获取 PDF，直接收录到文献库（分类并加入学科页）") }}">{{ _("直接收录") }}</button>{% endset %}
       {% if trial_settings.take_in_to == 'library' %}{{ lib_btn }}{{ trial_btn }}{% else %}{{ trial_btn }}{{ lib_btn }}{% endif %}
-      {% if c.status != 'later' %}<button type="button" class="secondary" data-tact="later">{{ _("稍后看") }}</button>{% endif %}
-      {% if c.status != 'dismissed' %}<button type="button" class="ghost" data-tact="dismissed">{{ _("不感兴趣") }}</button>{% else %}<button type="button" class="ghost" data-tact="new">{{ _("移回新的") }}</button>{% endif %}
+      {% if c.status != 'later' %}<button type="button" class="secondary" data-tr-init disabled data-tact="later">{{ _("稍后看") }}</button>{% endif %}
+      {% if c.status != 'dismissed' %}<button type="button" class="ghost" data-tr-init disabled data-tact="dismissed">{{ _("不感兴趣") }}</button>{% else %}<button type="button" class="ghost" data-tr-init disabled data-tact="new">{{ _("移回新的") }}</button>{% endif %}
       {% if c.status == 'wanted' %}<span class="muted small">{{ _("正在找公开免费的 PDF…") }}</span>{% endif %}
       {% endif %}
     </div>
   </article>
   {% else %}
-  <p class="ev-empty">{% if status == 'new' %}{{ _("暂时没有新的候选。点「立即检查」或等每天的自动检查。") }}{% else %}{{ _("这里还是空的。") }}{% endif %}</p>
+  <p class="ev-empty">{% if focused %}{{ _("本组没有符合条件的论文。可调整筛选，或点「新的」查看全部候选。") }}{% elif status == 'new' %}{{ _("暂时没有新的候选。点「立即检查」或等每天的自动检查。") }}{% else %}{{ _("这里还是空的。") }}{% endif %}</p>
   {% endfor %}
   {% if offset or has_next %}<nav class="tr-actions" aria-label="{{ _('新文献分页') }}">
-    {% set filters = '/tracking?status=' ~ status ~ '&lens=' ~ (lens.id if lens else 0) ~ '&min=' ~ min_score ~ ('&all=1' if show_all else '') %}
-    {% if offset %}<a class="ghost-btn" href="{{ filters }}&amp;offset={{ [0, offset - page_size]|max }}">{{ _('上一页') }}</a>{% endif %}
-    {% if has_next %}<a class="ghost-btn" data-next-candidates href="{{ filters }}&amp;offset={{ offset + page_size }}">{{ _('下一页') }}</a>{% endif %}
+    {% set filters = (focus_url ~ ('&read=1' if include_read else '') if focused else '/tracking?status=' ~ status ~ scope) ~ score_filter %}
+    {% if offset %}<a class="ghost-btn" href="{{ filters }}&amp;offset={{ [0, offset - page_size]|max }}">{{ _('上一组') if focused else _('上一页') }}</a>{% endif %}
+    {% if has_next %}<a class="ghost-btn" data-next-candidates href="{{ filters }}&amp;offset={{ offset + page_size }}">{{ _('下一组') if focused else _('下一页') }}</a>{% endif %}
   </nav>{% endif %}
   </div>
 
   <aside class="tr-side">
-  {% if digest %}<details class="tr-digest" id="tr-weekly" open>
-    <summary><b>{{ _("本周简报") }}</b> <span class="muted small">{{ digest.at[:10] }} · {{ _("每周一次，同时发系统通知") }}</span></summary>
-    <ol>{% for c in digest["items"] %}<li><a href="{{ '' if c.id in item_ids else '/tracking?candidate=' ~ c.id }}#cand-{{ c.id }}" data-digest-jump="{{ c.id }}">{{ c.title }}</a>
+  {% if digest %}<details class="tr-digest" id="tr-weekly" {{ 'open' if not focused }}>
+    <summary><b>{{ _("本周简报") }}</b> <span class="muted small">{{ digest.at[:10] }}</span></summary>
+    <p class="muted small">{{ _("每周一次，同时发系统通知") }}</p>
+    <ol>{% for c in digest["items"] %}<li><a href="{{ '' if c.id in item_ids else '/tracking?candidate=' ~ c.id }}#cand-{{ c.id }}" data-digest-jump="{{ c.id }}">{{ (c.title_tr if tr_lang else '') or c.title }}</a>
       <span class="muted small">— {% if c.model_reason %}{{ c.model_reason }}{% elif c.reasons %}{{ c.reasons[0].text }}{% endif %}{% if c.status != 'new' %} · {{ statuses.get(c.status, c.status) }}{% endif %}</span></li>{% endfor %}</ol>
   </details>{% endif %}
-  {% if lens %}<section class="tr-screen-panel" id="tr-scoring"><div class="tr-lens-status" id="tr-lens-status" data-lens="{{ lens.id }}" data-running="{{ 1 if lens_status.running else 0 }}">
+  {% if lens %}
+  <details class="tr-screen-panel" id="tr-scoring" {{ 'open' if not focused or lens_status.running or lens_status.error or lens.broken }}>
+  <summary><b>{{ _("打分") }}</b>{% if lens.pending and not lens.broken %} <span class="muted small">{{ _("待打分 {n} 篇", n=lens.pending) }}</span>{% endif %}</summary>
+  <div class="tr-lens-status" id="tr-lens-status" data-lens="{{ lens.id }}" data-running="{{ 1 if lens_status.running else 0 }}">
     {% if lens.broken %}<span class="err-text">{{ _("这个视角关联的研究项目已经删除了，请在「AI 筛选」里改一下。") }}</span>
     {% elif lens_status.running %}<span>{{ _("正在打分") }} <b data-lens-done>{{ lens_status.done }}</b> / {{ lens_status.total }}</span> <button type="button" class="ghost small" data-lens-stop>{{ _("停止") }}</button>
     {% elif not screen.enabled %}<span class="muted">{{ _("AI 筛选已关闭：已有的打分照样用来排序，但不会再打新的。") }}</span>
@@ -101,7 +151,7 @@
       <div class="tr-score-actions"><button type="button" data-lens-score="30" disabled data-newest>{{ _("给最新一批打分（最多 30 篇）") }}</button>
       {% if lens.pending > 300 %}<button type="button" class="secondary" data-lens-score="300" disabled>{{ _("先打免费得分最高的 300 篇") }}<span data-price></span></button>{% endif %}
       <button type="button" class="secondary" data-lens-score="0" disabled>{{ _("全部打分") }}<span data-price></span></button>
-      </div><span class="muted small">{{ _("只发送题目和摘要，每 30 篇一次调用；模型：") }}<span data-estimated-model>{{ _("加载中…") }}</span></span>
+      </div><span class="muted small">{{ _("新打分每批最多 30 篇") }} · <span data-estimated-model>{{ _("加载中…") }}</span></span>
       <button type="button" class="ghost small" data-retry-estimate hidden>{{ _("重试") }}</button>
     {% else %}<span class="muted">{{ _("这个视角下的候选都打过分了；新的候选会在每天检查后自动打分。") if screen.auto else _("这个视角下的候选都打过分了。") }}</span>{% endif %}
     {% if lens_status.error %}<span class="err-text small">{{ _("上次打分中断：") }}{{ lens_status.error }}</span>{% endif %}
@@ -109,13 +159,23 @@
   {% if not lens.broken %}<form class="tr-low-form" id="tr-low" data-lens="{{ lens.id }}">
     <label>{{ _("将 AI 评分低于") }} <input name="threshold" type="number" step="any" min="0.01" max="10" inputmode="decimal" required placeholder="0–10"> {{ _("分的新文献移入「不感兴趣」") }}</label>
     <button class="secondary" type="submit">{{ _("预览排除") }}</button><span class="muted small" role="status" aria-live="polite"></span>
-  </form>{% endif %}</section>{% endif %}
+  </form>{% endif %}</details>{% endif %}
 
+  <details class="tr-about small muted">
+    <summary><b>{{ _("推荐与翻译说明") }}</b></summary>
+    <p class="muted small">{{ _("围绕你自己的文献库追踪新论文：你的学科、引用了你库里论文的新文章、关注的作者，以及证据缺口。每天自动检查一次；关机几天后再打开，会从每个来源上次成功的位置补查。同一篇被多个来源或订阅发现只出现一次，并列出推荐理由。这里只是「值得一读」的提醒：点「收进试读区」先读一读，觉得好再收录到文献库，不好就丢掉。") }}</p>
+    {% if tr_lang %}<p>{{ _("题目和摘要由「翻译服务」里的默认服务自动翻译（只发送公开的题目和摘要）。") }}</p>{% endif %}
+  </details>
+    {% if focused %}<details class="tr-manage"><summary><b>{{ _("来源与订阅") }}</b></summary>{% endif %}
     <h2>{{ _("来源") }}</h2>
+    {% if not request.state.remote %}<button type="button" class="ghost-btn small" id="tr-network-jump">{{ _("来源与补查") }} ↑</button>{% endif %}
     {% for s in sources %}
     <p class="small"><b>{{ s.label }}</b>
-      {% if s.connected %}{% if s.newest %}<span class="muted">{{ _("最近成功：") }}{{ s.newest }}{% if s.oldest and s.oldest != s.newest %}{{ _("（最早的订阅停在") }} {{ s.oldest }}）{% endif %}</span>{% else %}<span class="muted">{{ _("还没有运行") }}</span>{% endif %}
-      {% if s.errs %}<span class="err-text">{{ s.errs }} {{ _("个订阅出错，下次会重试") }}</span>{% endif %}
+      {% if s.connected %}{% if s.newest %}<span class="muted">{{ _("最近成功：") }}{{ s.newest }}{% if s.oldest and s.oldest != s.newest %}{{ _("（最早的订阅停在") }} {{ s.oldest }}）{% endif %}</span>{% elif not s.ran %}<span class="muted">{{ _("还没有运行") }}</span>{% endif %}
+      {% if s.errs %}<span class="err-text">{{ s.errs }} {{ _("个订阅出错，下次会重试") if s.name != 'europepmc' else _("个订阅补查失败") }}</span>
+        {% if not request.state.remote %}{% for label, count in s.failures.items() %}<span class="muted"> · {{ _(label|string) }} × {{ count }}</span>{% endfor %}{% endif %}
+        {% if not request.state.remote and s.name != 'europepmc' %}<button type="button" class="ghost-btn small" data-retry-source="{{ s.name }}" {{ 'disabled' if running }}>{{ _("仅重试此来源") }}</button>{% endif %}
+      {% endif %}
       {% else %}<span class="muted">{{ _("即将接入") }}</span>{% endif %}</p>
     {% endfor %}
     {% if not has_key %}<p class="muted small">{{ _("OpenAlex 不用 Key 也能用，但每天额度很小；在设置 → 导入与文件夹里填一个免费 Key，额度会大 10 倍。") }}</p>{% endif %}
@@ -125,7 +185,7 @@
     <div class="tr-watch {{ '' if w.enabled else 'off' }}" data-watch="{{ w.id }}">
       <label class="tr-watch-row"><input type="checkbox" data-wact="toggle" {{ 'checked' if w.enabled }}>
         <span class="tr-kind" data-kind="{{ w.kind }}">{{ w.kind_label }}</span> <span>{{ w.label }}</span></label>
-      {% for cur in w.cursors %}<span class="muted small tr-cursor">{{ cur.last_success or _("未成功") }} · {{ _("新增") }} {{ cur.last_found }}{% if cur.last_error %} · <span class="err-text" title="{{ cur.last_error }}">{{ _("出错") }}</span>{% endif %}</span>{% endfor %}
+      {% for cur in w.cursors %}<span class="muted small tr-cursor">{{ cur.source_label }} · {{ cur.last_success or _("未成功") }} · {{ _("新增") }} {{ cur.last_found }}{% if cur.last_error %} · <span class="err-text" title="{{ cur.last_error }}">{{ _("出错") }}</span>{% endif %}</span>{% endfor %}
       {% if w.kind in ('field', 'gap') %}
       <details class="tr-q"><summary class="small muted">{{ _("检索式") }}</summary>
         <textarea rows="3" maxlength="500" data-wquery>{{ w.query|keep }}</textarea>
@@ -135,13 +195,14 @@
     {% endfor %}
     <h3>{{ _("关注作者") }}</h3>
     <div class="tr-author"><input type="search" id="tr-author-q" placeholder="{{ _("输入作者姓名，在 OpenAlex 中查找") }}"><div id="tr-author-res"></div></div>
+    {% if focused %}</details>{% endif %}
   </aside>
   </div>
 </div>
 <dialog class="evidence-dialog tr-lens-dialog" id="tr-lens-dialog">
   <form method="dialog" class="tr-lens-form" id="tr-screen-form">
     <h2>{{ _("AI 筛选") }}</h2>
-    <p class="muted small">{{ _("按你的课题给新文献打 0–10 分并写一句理由，只用来排序和筛选，不会替你标「不感兴趣」。只把题目和摘要发给所选模型，每 30 篇一次调用。你最近「收进来」和「不感兴趣」的选择会作为例子一起发过去。") }}</p>
+    <p class="muted small">{{ _("AI 精选直接使用已有评分。新打分会把视角内容、最近收录或排除的题目，以及每批最多 30 篇的题目、摘要片段、期刊和年份发送给所选模型。评分不会改变论文状态。") }}</p>
     <label><input type="checkbox" name="enabled" {{ 'checked' if screen.enabled }}> {{ _("打开 AI 筛选") }}</label>
     <label><input type="checkbox" name="auto" {{ 'checked' if screen.auto }}> {{ _("自动给新文献打分，每批最多 30 篇") }}</label>
     <label>{{ _("用哪个模型") }} <select name="model">
@@ -177,4 +238,7 @@
   </form>
 </dialog>
 {% endblock %}
-{% block scripts %}<script src="/static/tracking.js?v={{ static_v }}"></script>{% endblock %}
+{% block scripts %}
+<script src="/static/tracking.js?v={{ static_v }}"></script>
+{% if tr_lang %}<script src="/static/candidate-translation.js?v={{ static_v }}"></script>{% endif %}
+{% endblock %}

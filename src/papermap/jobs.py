@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import native_core
 from .registry import Registry, now_iso
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ class JobRunner:
     def __init__(self, registry: Registry, handlers: dict[str, Callable[[dict, Callable[[int, int], None]], str | NeedsReview]]):
         self.registry = registry
         self.handlers = handlers
+        self._core = native_core.engine()
 
     def recover(self) -> None:
         """Called by the long-lived application on startup, never by a status query."""
@@ -65,17 +67,20 @@ class JobRunner:
         try:
             with self.registry.transaction() as conn:
                 lock = _worker_lock(self.registry.db_path)
-                if lock:
-                    # A queued non-translation job cannot be replayed safely after an exit.
-                    # Translations and card regenerations resume; they are safe to replay.
-                    conn.execute("UPDATE jobs SET status='error', message='interrupted (app closed)', updated_at=? "
-                                 "WHERE kind NOT IN ('translate','recard') AND status IN ('queued','running')",
-                                 (now_iso(),))
-                    conn.execute("UPDATE jobs SET status='queued', message='', updated_at=? "
-                                 "WHERE kind IN ('translate','recard') AND status='running'", (now_iso(),))
-                if request:
-                    jid = self._enqueue(conn, *request)
-                pending = conn.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone()
+                if self._core:
+                    jid, pending = self._core.schedule(conn, bool(lock), request, now_iso())
+                else:
+                    if lock:
+                        # A queued non-translation job cannot be replayed safely after an exit.
+                        # Translations and card regenerations resume; they are safe to replay.
+                        conn.execute("UPDATE jobs SET status='error', message='interrupted (app closed)', updated_at=? "
+                                     "WHERE kind NOT IN ('translate','recard') AND status IN ('queued','running')",
+                                     (now_iso(),))
+                        conn.execute("UPDATE jobs SET status='queued', message='', updated_at=? "
+                                     "WHERE kind IN ('translate','recard') AND status='running'", (now_iso(),))
+                    if request:
+                        jid = self._enqueue(conn, *request)
+                    pending = conn.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone()
                 if lock and not pending:
                     lock.close()
                     lock = None
@@ -115,19 +120,26 @@ class JobRunner:
         try:
             while True:
                 with self.registry.transaction() as conn:
-                    row = conn.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+                    if self._core:
+                        row = self._core.claim(conn, now_iso())
+                    else:
+                        row = conn.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
                     if row is None:
                         # Release while producers are excluded: a concurrent submit must either
                         # see an owner that will read its row, or be able to become the next owner.
                         lock.close()
                         return
                     jid = row["id"]
-                    conn.execute("UPDATE jobs SET status='running', updated_at=? WHERE id=?", (now_iso(), jid))
+                    if not self._core:
+                        conn.execute("UPDATE jobs SET status='running', updated_at=? WHERE id=?", (now_iso(), jid))
                 try:
                     msg = self.handlers[row["kind"]](dict(row), lambda done, total:
                                                      self._set(jid, progress=done, total=total))
                     with self.registry.transaction() as conn:
                         status, message = ("needs_review", msg.message) if isinstance(msg, NeedsReview) else ("done", msg)
+                        if self._core:
+                            self._core.complete(conn, jid, status, message or "", now_iso())
+                            continue
                         conn.execute("UPDATE jobs SET status=?, message=?, updated_at=? WHERE id=?",
                                      (status, message or "", now_iso(), jid))
                         if row["kind"] == "translate":
@@ -135,7 +147,12 @@ class JobRunner:
                             conn.execute("DELETE FROM translation_inputs WHERE job_id=?", (jid,))
                 except Exception as exc:  # noqa: BLE001 - a failed job must not stop the worker
                     log.exception("job %s failed", jid)
-                    self._set(jid, status="error", message=f"{type(exc).__name__}: {exc}"[:500])
+                    message = f"{type(exc).__name__}: {exc}"[:500]
+                    if self._core:
+                        with self.registry.transaction() as conn:
+                            self._core.complete(conn, jid, "error", message, now_iso())
+                    else:
+                        self._set(jid, status="error", message=message)
                     self.registry.log("error", f"{row['kind']} failed for paper #{row['paper_id']}: {exc}",
                                       row["paper_id"])
         except sqlite3.ProgrammingError as exc:

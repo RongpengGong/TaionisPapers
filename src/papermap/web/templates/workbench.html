@@ -1,74 +1,327 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ _("工作台 - Taionis Papers") }}{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/workbench.css?v={{ static_v }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/xterm/xterm.css?v={{ static_v }}"><link rel="stylesheet" href="/static/workbench.css?v={{ static_v }}">{% endblock %}
 {% block content_class %}wb-content{% endblock %}
 {% block content %}
 <script>if (new URLSearchParams(location.search).get("win")) document.body.classList.add("wb-standalone");</script>
+<script type="application/json" id="wb-inbox">{{ inbox | tojson }}</script>
 <div class="wb" id="wb" data-project="{{ project_id }}" data-session="{{ session_id }}">
-  <aside class="wb-left" aria-label="{{ _("项目与文件") }}">
-    <div class="wb-row">
-      <select id="wb_project" aria-label="{{ _("项目") }}">
-        {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
-        <option value="new">{{ _("＋ 新建项目…") }}</option>
-      </select>
+  <aside class="wb-left" aria-label="{{ _('Agent 通讯录') }}">
+    <header class="wb-bar">
+      <h1>{{ _("工作台") }}</h1>
+      <button type="button" class="wb-icon" id="wb-setup" title="{{ _('管理 Agent') }}" aria-label="{{ _('管理 Agent') }}">{{ icon("settings") }}</button>
+      <button type="button" class="wb-icon wb-compact" data-hide-left aria-label="{{ _('关闭') }}">×</button>
+    </header>
+    <div class="wb-actions">
+      <button type="button" id="wb-new">{{ icon("write") }}{{ _("新任务") }}</button>
+      <button type="button" class="secondary" id="wb-group">{{ icon("squads") }}{{ _("建群") }}</button>
     </div>
-    <form id="wb_new" class="wb-card" hidden>
-      <h3>{{ _("新建工作台项目") }}</h3>
-      <label class="small">{{ _("名称") }}<input type="text" name="name" maxlength="120" placeholder="{{ _("可留空，用第一个文件夹的名字") }}"></label>
-      <div class="small">{{ _("文件夹（AI 只在这些文件夹里自动改文件；第一个是它的工作目录）") }}</div>
-      <ul class="wb-folders" data-folders></ul>
-      <div class="wb-row"><input type="text" data-folder-input placeholder="{{ _("粘贴文件夹路径，或点「选择」") }}"><button type="button" class="ghost-btn" data-pick>{{ _("选择") }}</button><button type="button" class="ghost-btn" data-add>{{ _("添加") }}</button></div>
-      <label class="small">{{ _("引擎") }}<select name="engine">
-        {% for e in engines %}<option value="{{ e.id }}" {{ 'disabled' if not e.ready }}>{{ _("自定义 ACP 命令") if e.id == 'custom' else e.label }}{{ '' if e.ready else ' · ' ~ _("未安装") }}</option>{% endfor %}
-      </select></label>
-      <div class="wb-engine-options" data-engine-options></div>
-      <label class="small wb-check"><input type="checkbox" name="auto_approve" checked> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
-      <p class="small muted">{{ _("文件夹里的文件内容会发给所选引擎的模型服务商。每次提问前 Taionis Papers 会给文件夹拍快照，可以撤销 AI 的改动。文献库只能查询，不会被修改。") }}</p>
-      <div class="wb-row"><button type="submit">{{ _("新建") }}</button><button type="button" class="secondary" data-cancel>{{ _("取消") }}</button><span class="err-text small" data-err></span></div>
-    </form>
-    <section id="wb_project_panel" hidden>
-      <div class="wb-head-row"><h3 data-name></h3><button type="button" class="ghost-btn small" data-edit title="{{ _("文件夹、引擎和自动执行") }}">{{ _("设置") }}</button></div>
-      <div class="wb-settings wb-card" data-settings hidden>
-        <ul class="wb-folders" data-folders></ul>
-        <div class="wb-row"><input type="text" data-folder-input placeholder="{{ _("粘贴文件夹路径，或点「选择」") }}"><button type="button" class="ghost-btn" data-pick>{{ _("选择") }}</button><button type="button" class="ghost-btn" data-add>{{ _("添加") }}</button></div>
-        <label class="small">{{ _("引擎") }}<select data-engine>
-          {% for e in engines %}<option value="{{ e.id }}" {{ 'disabled' if not e.ready }}>{{ _("自定义 ACP 命令") if e.id == 'custom' else e.label }}{{ '' if e.ready else ' · ' ~ _("未安装") }}</option>{% endfor %}
-        </select></label>
-        <div class="wb-engine-options" data-engine-options></div>
-        <label class="small wb-check"><input type="checkbox" data-auto> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
-        <label class="small">{{ _("自定义 ACP 命令（选「自定义」引擎时使用）") }}<input type="text" data-custom value="{{ (engines|selectattr('id','equalto','custom')|first).command }}" placeholder="npx @zed-industries/claude-code-acp"></label>
-        <div class="wb-row"><button type="button" data-save>{{ _("保存") }}</button><button type="button" class="secondary danger" data-delete>{{ _("删除项目") }}</button><span class="err-text small" data-err></span></div>
-        <p class="small muted">{{ _("删除项目只删除对话和快照，不会动你的文件夹。") }}</p>
-      </div>
-      <div class="wb-files" data-files aria-label="{{ _("文件") }}"></div>
-      <div class="wb-head-row"><h4>{{ _("对话") }}</h4><button type="button" class="ghost-btn small" data-new-session>{{ _("＋ 新对话") }}</button></div>
-      <ul class="wb-sessions" data-sessions></ul>
-    </section>
-    <p class="muted small" id="wb_empty" {{ 'hidden' if projects }}>{{ _("先新建一个项目：选你的稿件、数据所在的文件夹，然后像在终端里用 AI 一样让它读、改、分析这些文件。") }}</p>
+    <input type="search" id="wb-search" placeholder="{{ _('搜索 Agent 或任务') }}" aria-label="{{ _('搜索 Agent 或任务') }}">
+    <div class="wb-list">
+      <div class="wb-bar wb-section"><h2>{{ _("通讯录") }}</h2><span class="muted small" id="wb-count"></span><button type="button" class="wb-link" data-manage aria-label="{{ _('添加 Agent') }}" title="{{ _('添加 Agent') }}">{{ icon("plus") }}</button></div>
+      <div id="wb-contacts"></div>
+      <div class="wb-bar wb-section wb-recent"><h2>{{ _("最近任务") }}</h2></div>
+      <div id="wb-rooms"></div>
+    </div>
+    <button type="button" id="wb-approvals" class="secondary small">{{ _("审批与项目规则") }} <span></span></button>
+    <button class="wb-foot" type="button" id="wb-projects">{{ icon("folder") }}{{ _("文件项目") }}<span class="grow"></span><span id="wb-total"></span></button>
   </aside>
 
-  <section class="wb-mid" aria-label="{{ _("对话") }}">
-    <header class="wb-mid-head">
-      <strong data-title>{{ _("工作台") }}</strong>
-      <span class="muted small" data-engine-state></span>
-      <span class="grow"></span>
-      <span data-options class="wb-options"></span>
+  <section class="wb-mid" aria-label="{{ _('任务') }}">
+    <header class="wb-chat-head">
+      <button type="button" class="wb-icon wb-compact" data-show-left aria-label="{{ _('通讯录') }}">{{ icon("squads") }}</button>
+      <div id="wb-avatar"></div>
+      <div class="wb-heading"><h2 data-title></h2><div class="small muted" data-engine-state></div></div>
+      <button type="button" class="wb-icon" id="wb-edit" title="{{ _('任务设置') }}" aria-label="{{ _('任务设置') }}">{{ icon("settings") }}</button>
+      <button type="button" class="secondary small" id="office-open" title="Word / Excel">{{ icon("papers") }}<span>{{ _("预览与比较") }}</span></button>
+      <button type="button" class="secondary small" id="wb-open-terminal" title="{{ _('终端') }}" aria-label="{{ _('终端') }}" hidden>{{ icon("terminal") }}<span>{{ _("终端") }}</span><i hidden></i></button>
+      <button type="button" id="wb-inspect" class="wb-icon" aria-label="{{ _('任务详情') }}" title="{{ _('任务详情') }}" aria-controls="wb_project_panel">
+        <svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>
+      </button>
     </header>
-    <div class="wb-log" id="wb_log" aria-live="polite"></div>
-    <form class="wb-composer" id="wb_composer">
-      <textarea rows="3" name="text" placeholder="{{ _("例如：按 reviewer.docx 里的意见逐条修改 manuscript.docx，改动写进新文件，并写一份回复信") }}" aria-label="{{ _("要做的事") }}" disabled></textarea>
-      <div class="wb-row"><span class="muted small" data-hint>{{ _("⌘↩ 发送") }}</span><span class="grow"></span>
-        <button type="button" class="secondary" data-stop hidden>{{ _("停止") }}</button>
-        <button type="submit" data-send disabled>{{ _("发送") }}</button></div>
-    </form>
+    <template id="wb-starters">
+      <div class="wb-starters">
+        <button type="button" data-start="project">{{ icon("folder") }}<span>{{ _("打开项目") }}</span></button>
+        <button type="button" data-start="coding">{{ icon("code") }}<span>{{ _("编写与测试代码") }}</span></button>
+        <button type="button" data-start="paper">{{ icon("papers") }}<span>{{ _("对比论文") }}</span></button>
+        <button type="button" data-start="minutes">{{ icon("squads") }}<span>{{ _("整理会议") }}</span></button>
+      </div>
+    </template>
+    <div class="wb-log" id="wb_log" role="log" aria-live="polite"></div>
+    <div class="wb-bottom">
+      <div id="wb-recover" class="wb-notice small" role="status" hidden>
+        <span></span> <button type="button" class="wb-link">{{ _("恢复为草稿") }}</button>
+      </div>
+      <div id="wb-slow" class="wb-notice small" role="status" hidden></div>
+      <div id="wb-error" class="wb-notice bad small" role="alert" hidden></div>
+      <form class="wb-compose" id="wb_composer">
+        <div class="wb-addressees" id="wb-targets" hidden></div>
+        <div class="wb-row" id="wb-material-chips" hidden></div>
+        <div id="wb-usage" class="small muted" hidden>
+          <span></span> <button type="button" class="wb-link">{{ _("新开任务继续") }}</button>
+        </div>
+        <div class="wb-control-row">
+          <select id="wb-access" aria-label="{{ _('操作权限') }}">
+            <option value="review" selected>{{ _("Taionis Papers · 改动需确认") }}</option>
+            <option value="read">{{ _("Taionis Papers · 只读") }}</option>
+            <option value="full">{{ _("Taionis Papers · 全权限") }}</option>
+            <option value="machine">{{ _("全权限 + 本机访问") }}</option>
+            <option value="off">{{ _("关闭应用操作") }}</option>
+          </select>
+          <button type="button" class="secondary small" id="wb-choose-model">{{ _("模型与推理") }}</button>
+          <button type="button" class="secondary small" id="wb-price" aria-haspopup="dialog" aria-controls="wb-price-dialog" hidden></button>
+        </div>
+        <textarea rows="3" maxlength="100000" name="text" placeholder="{{ _('描述任务、指定文件或输入 @ 分工…') }}" aria-label="{{ _('要做的事') }}"></textarea>
+        <div class="wb-toolbar">
+          <button type="button" class="secondary small" id="wb-attach" title="{{ _('文件项目') }}">{{ icon("folder") }}<span>{{ _("文件项目") }}</span></button>
+          <button type="button" class="secondary small" id="wb-source-btn" title="{{ _('引用资料') }}" aria-label="{{ _('引用资料') }}">{{ icon("papers") }}<span>{{ _("引用资料") }}</span></button>
+        <select id="wb-template" aria-label="{{ _('科研任务模板') }}">
+          <option value="">{{ _("科研任务模板") }}</option>
+          <option value="{{ _('逐条拆分审稿意见，标记需要补充的证据和分析。按原意见、拟回复、原稿位置和建议改文列成对照表。未完成的修改不得写成已经完成。先给方案，保留原稿。') }}">{{ _("审稿回复") }}</option>
+          <option value="{{ _('对照结果和文献，按主要发现、支持与冲突、研究局限、下一步组织讨论。区分观察和推断，逐句标明依据，缺少证据处留空。只生成新草稿。') }}">{{ _("起草讨论") }}</option>
+          <option value="{{ _('逐项核对正文引用与参考文献，列出漏引、重号、重复 DOI 和作者年份冲突。给出可复查的段落位置，无法核实的条目请标记。请勿修改原文件。') }}">{{ _("核查引文") }}</option>
+          <option value="{{ _('检查工作表中的缺失值、重复样本、单位和分母。按工作表与单元格列出异常、影响及核查步骤。保持原始数据不变。') }}">{{ _("数据表体检") }}</option>
+          <option value="{{ _('核对各图表的标题、分组、样本量、误差线、统计方法及正文描述。按图号列出不一致和修订建议，不替换原图。') }}">{{ _("核对图表") }}</option>
+          <option data-plan="coding" value="{{ _('先阅读项目说明和相关代码，提出最小改动方案。按已授权范围实现并运行相关测试，列出变更文件、实际执行的命令、测试结果和未完成项。具体需求如下。') }}">{{ _("编写与测试代码") }}</option>
+          <option data-plan="paper" value="{{ _('对比所选论文的研究问题、设计、主要结果和局限。按资料编号列出一致与冲突之处，标注仍缺少的证据。') }}">{{ _("对比论文") }}</option>
+          <option data-plan="minutes" value="{{ _('根据所选讨论和纪要整理结论、分歧与待办。逐项注明出处、负责人和期限，未明确的项目请留空。') }}">{{ _("整理会议") }}</option>
+        </select>
+          <span class="grow"></span><span class="muted small wb-key">⌘ ↵</span>
+          <button type="button" class="secondary" data-stop hidden>{{ _("停止") }}</button>
+          <button type="submit" data-send disabled>{{ _("发送") }}<svg viewBox="0 0 20 20" fill="none" width="16" height="16" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg></button>
+        </div>
+      </form>
+      <div class="wb-disclosure small muted" id="wb-disclosure"></div>
+    </div>
   </section>
 
-  <aside class="wb-right" aria-label="{{ _("改动") }}">
-    <div class="wb-head-row"><h3>{{ _("改动") }}</h3></div>
-    <p class="muted small">{{ _("每次提问前拍一次快照。可以撤销单个文件，或把文件夹恢复到某一轮之前。") }}</p>
-    <div data-turns></div>
-    <div class="wb-diff" data-diff hidden><div class="wb-head-row"><strong data-diff-name></strong><span class="grow"></span><button type="button" class="ghost-btn small" data-diff-close>×</button></div><pre data-diff-body></pre></div>
+  <aside class="wb-right" id="wb_project_panel" aria-label="{{ _('任务详情') }}">
+    <div class="wb-bar wb-side-head">
+      <nav class="wb-views" aria-label="{{ _('工作区') }}">
+        <button type="button" data-view="project" aria-pressed="true" title="{{ _('项目') }}" aria-label="{{ _('项目') }}">{{ icon("folder") }}<span>{{ _("项目") }}</span></button>
+        <button type="button" data-view="file" aria-pressed="false" title="{{ _('文件预览') }}" aria-label="{{ _('文件预览') }}">{{ icon("papers") }}<span>{{ _("预览") }}</span></button>
+        <button type="button" data-view="terminal" aria-pressed="false" title="{{ _('终端') }}" aria-label="{{ _('终端') }}" hidden>{{ icon("terminal") }}<span>{{ _("终端") }}</span></button>
+        <button type="button" data-view="tasks" aria-pressed="false" title="{{ _('任务') }}" aria-label="{{ _('任务') }}">{{ icon("citecheck") }}<span>{{ _("任务") }}</span></button>
+      </nav>
+      <button type="button" class="wb-icon" data-close-info aria-label="{{ _('关闭') }}">×</button>
+    </div>
+    <section class="wb-studio" id="wb-file-view" data-view-body="file" hidden>
+      <div class="wb-row">
+        <button type="button" id="wb-browse" class="wb-link">{{ icon("folder") }}{{ _("选择文件") }}</button>
+        <strong class="wb-file-name" id="wb-file-name"></strong>
+        <button type="button" id="wb-reload-file" class="wb-link" hidden>{{ _("刷新") }}</button>
+        <button type="button" id="wb-file-add" class="wb-link" hidden>{{ _("引用路径") }}</button>
+        <button type="button" id="wb-render-file" class="wb-link" hidden>{{ _("源代码") }}</button>
+      </div>
+      <p class="muted small" id="wb-file-tip" role="status">{{ _("从项目文件列表选择文件预览。") }}</p>
+      <pre id="wb-source" tabindex="0" hidden></pre>
+      <iframe id="wb-render" sandbox="" referrerpolicy="no-referrer" title="{{ _('文档预览') }}" hidden></iframe>
+    </section>
+    <section class="wb-studio" data-view-body="tasks" hidden>
+      <div class="wb-bar">
+        <h3>{{ _("任务记录") }}</h3>
+        <select id="wb-task-filter" aria-label="{{ _('筛选任务') }}">
+          <option value="all">{{ _("全部") }}</option>
+          <option value="active">{{ _("进行中") }}</option>
+          <option value="pending">{{ _("等待确认") }}</option>
+          <option value="project">{{ _("当前项目") }}</option>
+        </select>
+      </div>
+      <div id="wb-task-items"></div>
+    </section>
+    <section class="wb-studio" data-view-body="terminal" hidden>
+      <div class="wb-row wb-terminal-bar">
+        <select id="wb-cwd" aria-label="{{ _('工作目录') }}"></select>
+        <button type="button" id="wb-shell" class="secondary small">{{ icon("plus") }}{{ _("新终端") }}</button>
+      </div>
+      <form class="wb-row" id="wb-check-form">
+        <input type="text" maxlength="1024" id="wb-check" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="{{ _('输入检查命令') }}" aria-label="{{ _('检查命令') }}">
+        <button type="submit" class="small">{{ _("运行检查") }}</button>
+      </form>
+      <p id="wb-pty-note" class="small muted">{{ _("终端使用本机账户权限，能访问项目外文件。手动命令不纳入 Agent 撤销，输出不会自动发给 Agent。") }}</p>
+      <button type="button" id="wb-terminal-project" class="secondary">{{ icon("folder") }}{{ _("选择项目") }}</button>
+      <div id="wb-term-tabs" class="wb-row"></div>
+      <div id="wb-pty-host">
+        <div id="wb-pty-empty">{{ icon("terminal") }}<span>{{ _("新建终端或运行检查") }}</span></div>
+      </div>
+      <div class="wb-row" id="wb-term-actions" hidden>
+        <span class="small" role="status" id="wb-exit"></span><span class="grow"></span>
+        <button type="button" class="wb-link" id="wb-interrupt" title="Ctrl+C">{{ _("中断") }}</button>
+        <button type="button" class="wb-link" id="wb-recheck">{{ _("再运行") }}</button>
+        <button type="button" class="wb-link" id="wb-copy-output">{{ _("复制输出") }}</button>
+        <button type="button" class="wb-link" id="wb-clear-terminal">{{ _("清屏") }}</button>
+        <button type="button" class="wb-link" id="wb-close-terminal">{{ _("关闭终端") }}</button>
+      </div>
+      <div class="wb-notice bad small" role="alert" id="wb-pty-error" hidden></div>
+    </section>
+    <div class="wb-side-section">
+      <div class="wb-bar"><h3>{{ _("成员") }}</h3><button type="button" class="wb-link" id="wb-invite">{{ _("管理成员") }}</button></div>
+      <div id="wb-members"></div>
+      <div data-options class="wb-options"></div>
+      <button type="button" class="secondary small" id="wb-connect" hidden>{{ _("连接引擎") }}</button>
+    </div>
+    <div class="wb-side-section">
+      <div class="wb-bar"><h3>{{ _("文件项目") }}</h3><button type="button" class="wb-link" id="wb-select-project">{{ _("选择") }}</button></div>
+      <div id="wb-context"></div>
+      <div class="wb-files" data-files aria-label="{{ _('文件') }}"></div>
+    </div>
+    <div class="wb-side-section" id="wb-history" hidden>
+      <h3>{{ _("改动") }}</h3>
+      <div data-turns></div>
+      <div class="wb-diff" data-diff hidden><div class="wb-bar"><strong data-diff-name></strong><button type="button" class="wb-icon" data-diff-close aria-label="{{ _('关闭') }}">×</button></div><pre data-diff-body></pre></div>
+    </div>
+    <div class="wb-side-end muted small" id="wb-runtime"></div>
   </aside>
+  <button type="button" data-shade aria-label="{{ _('关闭') }}" hidden></button>
+
+  <dialog class="wb-dialog" id="wb-materials" aria-labelledby="wb-material-title">
+    <div class="wb-bar"><h2 id="wb-material-title">{{ _("引用资料") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+    <div class="wb-material-grid">
+      <section>
+        <select id="wb-kind" aria-label="{{ _('资料类型') }}">
+          <option value="paper">{{ _("论文与证据对照") }}</option>
+          <option value="comparison">{{ _("已保存的论文对比") }}</option>
+          <option value="minutes">{{ _("会议纪要") }}</option>
+          <option value="discussion">{{ _("会议讨论") }}</option>
+          <option value="memory">{{ _("科研记忆") }}</option>
+          <option value="history">{{ _("工作台历史") }}</option>
+        </select>
+        <input id="wb-material-search" type="search" placeholder="{{ _('搜索资料') }}" aria-label="{{ _('搜索资料') }}">
+        <div id="wb-material-results"></div>
+      </section>
+      <section>
+        <div class="wb-bar"><strong id="wb-material-total"></strong><button type="button" class="wb-link" id="wb-material-clear">{{ _("清空") }}</button></div>
+        <div id="wb-material-picked"></div>
+        <p class="muted small" id="wb-material-note"></p>
+        <pre id="wb-material-body" tabindex="0"></pre>
+      </section>
+    </div>
+    <div class="err-text small" role="alert" data-err></div>
+    <div class="wb-row"><span class="muted small" id="wb-material-who"></span><span class="grow"></span><button type="button" data-dismiss class="secondary">{{ _("取消") }}</button><button type="button" id="wb-material-add">{{ _("加入本次任务") }}</button></div>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-room-dialog" aria-labelledby="wb-room-title">
+    <form id="wb-room-form">
+      <div class="wb-bar"><h2 id="wb-room-title"></h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+      <label>{{ _("任务名称") }}<input type="text" maxlength="120" name="name" placeholder="{{ _('可留空') }}"></label>
+      <fieldset><legend>{{ _("成员") }}</legend><div class="wb-pick-list" id="wb-roster"></div></fieldset>
+      <p class="small muted" id="wb-member-hint"></p>
+      <label>{{ _("文件项目") }}<select name="project" id="wb-room-project"></select></label>
+      <div class="err-text small" role="alert" data-err></div>
+      <div class="wb-row"><button type="button" class="secondary danger" id="wb-delete-room">{{ _("删除任务") }}</button><span class="grow"></span><button type="button" data-dismiss class="secondary">{{ _("取消") }}</button><button type="submit" data-confirm></button></div>
+    </form>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-approval-dialog" aria-labelledby="wb-approval-title">
+    <div class="wb-bar"><h2 id="wb-approval-title">{{ _("审批与项目规则") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+    <div id="wb-pending-list"></div>
+    <h3>{{ _("项目允许规则") }}</h3>
+    <div id="wb-rule-list"></div>
+    <p data-err class="bad small" role="alert"></p>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-price-dialog" aria-labelledby="wb-price-title">
+    <div class="wb-bar"><h2 id="wb-price-title">{{ _("DeepSeek 官方 API 价格") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+    <strong data-price-now></strong>
+    <p class="small"><span data-price-next></span> <span class="muted" data-price-local></span></p>
+    <table>
+      <caption>{{ _("每百万 tokens，人民币") }}</caption>
+      <thead><tr><th scope="col">{{ _("模型") }}</th><th scope="col">{{ _("计费项目") }}</th><th scope="col">{{ _("低谷价") }}</th><th scope="col">{{ _("高峰价") }}</th></tr></thead>
+      {% for name, rates in [('Flash', [('输入（缓存命中）','0.02','0.04'),('输入（未命中）','1','2'),('输出','4','8')]),
+                            ('Pro', [('输入（缓存命中）','0.15','0.30'),('输入（未命中）','4.5','9'),('输出','13.5','27')])] %}
+      <tbody>
+        {% for item, low, high in rates %}
+        <tr>{% if loop.first %}<th scope="rowgroup" rowspan="3">{{ name }}</th>{% endif %}<th scope="row">{{ _(item) }}</th><td>{{ low }}</td><td>{{ high }}</td></tr>
+        {% endfor %}
+      </tbody>
+      {% endfor %}
+    </table>
+    <p class="small muted">{{ _("北京时间周一至周五 09:00–12:00、14:00–18:00 为高峰。其余时段、周末及中国法定节假日为低谷。") }}</p>
+    <p class="small muted" data-price-estimate hidden>{{ _("该年份节假日尚未更新，时段按常规工作日估算。") }}</p>
+    <p class="small muted">{{ _("仅供参考，实际费用以账单为准。") }} <a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noopener noreferrer">{{ _("查看官方价目表") }} ↗</a></p>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-model-dialog" aria-labelledby="wb-model-title">
+    <div class="wb-bar"><h2 id="wb-model-title">{{ _("模型与推理") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+    <label>{{ _("执行者") }}<select id="wb-model-member"></select></label>
+    <div id="wb-model-fields"></div><p class="small muted" role="status" id="wb-model-status"></p>
+    <p data-err class="bad small" role="alert"></p>
+    <div class="wb-row"><button type="button" class="secondary small" data-refresh-models>{{ _("刷新模型清单") }}</button><span class="grow"></span><button type="button" id="wb-save-model">{{ _("保存") }}</button></div>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-project-dialog" aria-labelledby="wb-project-title">
+    <div class="wb-bar"><h2 id="wb-project-title">{{ _("文件项目") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+    <div id="wb-picker">
+      <label>{{ _("为当前任务选择项目") }}<select id="wb_project" size="1"></select></label>
+      <div id="wb-project-grants" class="small muted"></div>
+      <div class="wb-row">
+        <button type="button" class="secondary" id="wb-create-project">{{ _("新建项目") }}</button>
+        <button type="button" class="secondary" id="wb-modify-project">{{ _("设置") }}</button>
+        <span class="grow"></span><button type="button" id="wb-use-project">{{ _("确定") }}</button>
+      </div>
+    </div>
+    <form id="wb_new" hidden>
+      <label>{{ _("名称") }}<input type="text" name="name" maxlength="120" placeholder="{{ _('可留空，用第一个文件夹的名字') }}"></label>
+      <div class="small">{{ _("文件夹") }}</div>
+      <ul class="wb-folders" data-folders></ul>
+      <div class="wb-row"><input type="text" data-folder-input placeholder="{{ _('粘贴文件夹路径，或点「选择」') }}"><button type="button" class="secondary small" data-pick>{{ _("选择") }}</button><button type="button" class="secondary small" data-add>{{ _("添加") }}</button></div>
+      <label>{{ _("默认 Agent") }}<select name="engine"></select></label>
+      <div class="wb-engine-options" data-engine-options></div>
+      <label class="wb-check"><input type="checkbox" name="library_access">{{ _("允许 ACP Agent 通过 Taionis Papers 查询文献库") }}</label>
+      <label class="wb-check"><input type="checkbox" name="coding">{{ _("启用代码工具") }}</label>
+      <p class="small muted">{{ _("允许 Codex 在项目内写入，并为 Claude Code 和 ACP 开启文件与命令工具。请核对权限请求，命令可能访问项目外文件。") }}</p>
+      <label>{{ _("完成后检查") }}<textarea name="checks" rows="2" maxlength="4000" placeholder="pytest -q"></textarea></label>
+      <p class="small muted">{{ _("每行一条命令，最多 8 条。在第一个文件夹直接运行，不展开管道。仅填写可信命令，项目代码可访问本机。") }}</p>
+      <label class="wb-check"><input type="checkbox" name="auto_approve">{{ _("允许 Codex 写入项目，自动批准 ACP 的项目内文件操作") }}</label>
+      <p class="small muted">{{ _("仅选择可信文件夹。使用项目时，Agent 可能将文件内容发给模型服务商。每轮开始前会保存快照，快照失败则停止。") }}</p>
+      <div class="wb-row"><button type="button" class="secondary danger" data-delete>{{ _("删除项目") }}</button><span class="grow"></span><button type="button" class="secondary" data-cancel>{{ _("取消") }}</button><button type="submit">{{ _("保存") }}</button></div>
+    </form>
+    <div class="err-text small" data-err role="alert"></div>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-agents-dialog" aria-labelledby="wb-agents-title">
+    <div class="wb-bar"><h2 id="wb-agents-title">{{ _("管理 Agent") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+    <p class="small muted">{{ _("刷新会启动已启用的引擎读取模型，包括自定义 ACP。不会发送任务或附带项目和文献库。") }}</p>
+    <div class="wb-row">
+      <input type="search" id="wb-search-agent" placeholder="{{ _('搜索 Agent') }}" aria-label="{{ _('搜索 Agent') }}">
+      <button type="button" class="small" id="wb-add-agent">{{ _("添加 Agent") }}</button>
+    </div>
+    <div class="wb-row"><label>Claude Code
+      <select id="wb-claude-mode"><option value="auto">{{ _("优先使用 Python SDK") }}</option><option value="cli">{{ _("仅使用命令行") }}</option></select>
+    </label><small id="wb-sdk-state" role="status"></small></div>
+    <div class="wb-pick-list" id="wb-agent-list"></div>
+    <div class="wb-row"><button type="button" class="secondary small" id="wb-rescan">{{ _("重新检测") }}</button>
+      <button type="button" class="secondary small" data-refresh-models>{{ _("刷新模型清单") }}</button><span class="muted small" role="status" id="wb-scanned"></span></div>
+    <div class="err-text small" role="alert" data-err></div>
+  </dialog>
+  <dialog class="wb-dialog" id="wb-profile-dialog" aria-labelledby="wb-profile-title">
+    <form id="wb-profile">
+      <div class="wb-bar"><h2 id="wb-profile-title">{{ _("添加 Agent") }}</h2><button class="wb-icon" type="button" data-dismiss aria-label="{{ _('关闭') }}">×</button></div>
+      <label>{{ _("成员名称") }}<input required type="text" name="label" maxlength="48" autocomplete="off" placeholder="{{ _('如：代码复核') }}"></label>
+      <label>{{ _("使用工具") }}<select name="base"></select></label>
+      <label id="wb-command-field">{{ _("可执行文件和参数") }}<input type="text" name="command" maxlength="1024" autocomplete="off" spellcheck="false"></label>
+      <label>{{ _("工作分工（选填）") }}<textarea name="role" rows="3" maxlength="1600" placeholder="{{ _('如：先运行相关测试，再检查改动和遗漏。') }}"></textarea></label>
+      <p class="small muted" data-profile-help></p>
+      <div class="err-text small" role="alert" data-err></div>
+      <div class="wb-row"><span class="grow"></span><button type="button" data-dismiss class="secondary">{{ _("取消") }}</button><button type="submit">{{ _("保存") }}</button></div>
+    </form>
+  </dialog>
 </div>
+<dialog id="office" aria-labelledby="office-caption">
+  <header class="wb-row"><h2 id="office-caption">{{ _("预览与比较") }}</h2><span class="grow"></span>
+    <button type="button" class="secondary" id="office-close" aria-label="{{ _('关闭') }}">×</button></header>
+  <div class="wb-row">
+    <input type="file" id="office-current" accept=".docx,.xlsx" hidden>
+    <input type="file" id="office-before" accept=".docx,.xlsx" hidden>
+    <button type="button" id="office-pick">{{ _("选择当前文件") }}</button>
+    <span id="office-name"></span>
+    <button type="button" id="office-add" class="secondary" disabled>{{ _("与旧版比较") }}</button>
+    <span id="office-old"></span>
+  </div>
+  <div id="office-status" role="status" class="muted small"></div>
+  <nav class="wb-row" id="office-tabs"></nav>
+  <section id="office-page" tabindex="0"></section>
+  <footer class="muted small">{{ _("仅在本机读取 .docx 和 .xlsx，每个文件最多 24 MB。只显示正文或单元格原值，忽略排版、图片和图表，不执行公式。") }}</footer>
+</dialog>
 {% endblock %}
-{% block scripts %}<script src="/static/workbench.js?v={{ static_v }}"></script>{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/xterm/xterm.js?v={{ static_v }}"></script>
+<script src="/static/vendor/xterm/addon-fit.js?v={{ static_v }}"></script>
+<script src="/static/workbench-pricing.js?v={{ static_v }}"></script>
+<script src="/static/workbench-studio.js?v={{ static_v }}"></script>
+<script src="/static/office.js?v={{ static_v }}"></script><script src="/static/workbench-materials.js?v={{ static_v }}"></script><script src="/static/workbench.js?v={{ static_v }}"></script>{% endblock %}

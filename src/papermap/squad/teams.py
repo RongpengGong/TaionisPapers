@@ -142,7 +142,7 @@ def member_view(registry: Registry, key: str, s: dict, tr=str) -> dict | None:
     return get_agent(registry, key)
 
 
-def clean_agent(body: dict, known_models: dict) -> dict:
+def clean_agent(body: dict, known_models: dict, skip=lambda key: False) -> dict:
     name = str(body.get("name") or "").strip()[:60]
     if not name:
         raise ValueError("名字不能为空")
@@ -161,17 +161,17 @@ def clean_agent(body: dict, known_models: dict) -> dict:
     base = str(body.get("base") or "")
     return {"name": name, "description": str(body.get("description") or "").strip()[:500], "brief": brief,
             "tools": list(dict.fromkeys(picked)), "max_steps": steps,
-            "models": clean_models(body.get("models"), known_models),
+            "models": clean_models(body.get("models"), known_models, skip),
             "base": base if base in builtin_members() else ""}
 
 
-def clean_models(raw, known: dict) -> list[dict]:
+def clean_models(raw, known: dict, skip=lambda key: False) -> list[dict]:
     out: list[dict] = []
     for c in (raw or [])[:5]:
         if not isinstance(c, dict):
             continue
         key, effort = str(c.get("model") or ""), str(c.get("effort") or "")
-        if not key:
+        if not key or skip(key):
             continue
         if key not in known:
             raise ValueError("有一个角色选了还没有配置好的模型，请重新检查订阅后再选。")
@@ -231,7 +231,7 @@ def valid_member(registry: Registry, key: str) -> bool:
     return key in builtin_members() or get_agent(registry, key) is not None
 
 
-def clean_team(registry: Registry, body: dict, known_models: dict) -> dict:
+def clean_team(registry: Registry, body: dict, known_models: dict, skip=lambda key: False) -> dict:
     name = str(body.get("name") or "").strip()[:60]
     if not name:
         raise ValueError("名字不能为空")
@@ -255,7 +255,7 @@ def clean_team(registry: Registry, body: dict, known_models: dict) -> dict:
         raise ValueError("指令太长了（最多 4000 字）。")
     template = str(body.get("template") or "")
     return {"name": name, "description": str(body.get("description") or "").strip()[:500], "scope": scope,
-            "lead_brief": lead_brief, "lead_models": clean_models(body.get("lead_models"), known_models),
+            "lead_brief": lead_brief, "lead_models": clean_models(body.get("lead_models"), known_models, skip),
             "members": members, "final_member": final,
             "template": template if template in roles.TEMPLATES else ""}
 

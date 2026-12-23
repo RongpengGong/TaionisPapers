@@ -1,0 +1,351 @@
+// Launch only through benchmarks/research_flow.py --workbench with offline executables.
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const { chromium }=require("playwright");
+const base=process.argv[2], folder=process.env.PM_SCREENSHOTS;
+const project=process.env.PM_RESEARCH_TEST_DIR+"/Revision";
+assert(process.env.PAPERMAP_DISPOSABLE_FIXTURE==="1" && /^http:\/\/127\.0\.0\.1:\d+$/.test(base));
+(async()=>{
+  const browser=await chromium.launch();
+  const problems=[];
+  try {
+    const ctx=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:"reduce"});
+    await ctx.route("**/*",route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+    const nav=await ctx.newPage();
+    await nav.setViewportSize({width:1540,height:1090});
+    await nav.addInitScript(()=>{
+      window.pmDesktop={engine:"tauri",label:"main"};
+      document.documentElement?.setAttribute("data-window","main");
+    });
+    await nav.goto(base+"/reading-marks");
+    if(await nav.locator("[data-welcome-ok]").isVisible())await nav.locator("[data-welcome-ok]").click();
+    await nav.waitForSelector(".sidebar a[href='/reading-marks'] svg path");
+    await nav.waitForSelector("[data-nav-group=ai][open] a[href='/workbench']");
+    const side=await nav.evaluate(()=>{
+      const svg=document.querySelector(".sidebar a[href='/reading-marks'] svg");
+      const b=svg.getBBox();
+      const links=Array.from(document.querySelectorAll("[data-nav-group=ai] a")).map(a=>a.getAttribute("href"));
+      const previous=document.querySelector(".sidebar a[href='/figures'] svg");
+      return {links,width:b.width,height:b.height,delta:Math.abs(svg.getBoundingClientRect().x-previous.getBoundingClientRect().x)};
+    });
+    assert(side.width>=12 && side.height>=12 && side.delta<1);
+    assert.deepEqual(side.links.slice(0,2),["/workbench","/meetings"]);
+    await nav.locator(".sidebar a[href='/reading-marks']").scrollIntoViewIfNeeded();
+    await nav.evaluate(()=>document.fonts.ready);
+    if(folder)await nav.locator(".sidebar").screenshot({path:folder+"/sidebar.png",animations:"disabled"});
+    await nav.close();
+    const page=await ctx.newPage();
+    const loc=selector=>page.locator(selector), click=selector=>loc(selector).first().click();
+    const text="#wb_composer textarea", press=async v=>{await page.fill(text,v);await click("[data-send]");};
+    const shot=async name=>{
+      await page.evaluate(()=>document.fonts.ready);
+      if(folder)await page.screenshot({path:folder+"/"+name+".png",animations:"disabled"});
+    };
+    page.setDefaultTimeout(7500);
+    page.on("pageerror",err=>{problems.push(err.message);console.error(err.message);});
+    await page.addInitScript(()=>{
+      if(window!==window.top)return;
+      // This page tests xterm and IPC framing, without starting an account or running a shell.
+      const sessions = new Map(), encode = str=>btoa(String.fromCharCode(...new TextEncoder().encode(str)));
+      const calls = window.testCalls = [];
+      window.pmDesktop={engine:"tauri",label:"workbench",api:{terminal:async r=>{
+        calls.push(r);
+        if (r.op==="open") {
+          if (r.check==="cancel") return null;
+          const id=String(calls.length);
+          sessions.set(id,{data:encode(r.check?"$ "+r.check+"\r\n✓ 18 passed\r\n":"PaperMap · 本地测试\r\n% "),input:"",check:r.check});
+          return {id};
+        }
+        const s=sessions.get(r.id);
+        if(!s)throw Error("unexpected closed PTY");
+        if(r.op==="close"){sessions.delete(r.id);return null;}
+        if(r.op==="resize")return null;
+        if(r.op==="write"){
+          const v=atob(r.data).slice(0,2);
+          s.input+=v;
+          if(s.input.endsWith("\r"))s.data=btoa(s.input+"\n");
+          return v.length;
+        }
+        if(r.op==="read"){
+          const data=s.data;s.data="";
+          if(!data&&s.check){sessions.delete(r.id);return {data:"",exit:s.check==="false"?1:0};}
+          return {data,exit:null};
+        }
+        throw Error("unexpected IPC");
+      }}};
+    });
+    const requests=[];
+    page.on("request",r=>{
+      if(r.url().includes("/api/workbench/") && r.method()==="POST")requests.push([r.url(),r.postDataJSON()]);
+    });
+    await page.goto(base+"/workbench?win=1");
+    await page.waitForSelector("#wb-contacts button");
+    assert.equal(await loc("#ai_fab,#activity_fab,.welcome").count(),0);
+    assert.equal(await loc("#wb-contacts button").count(),5);
+    await page.waitForFunction(()=>[...document.querySelectorAll("#wb-contacts .wb-brand img")].filter(i=>i.complete&&i.naturalWidth).length===4);
+    assert.equal(requests.length,0);
+    await shot("contacts");
+    let cases=0;
+    async function geometry(name){
+      const size=await page.viewportSize();
+      for(const width of [1550,1320,1140,1080,960,900,760,700,535,430,375,330]){
+        await page.setViewportSize({width,height:600});
+        await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const issues=await page.evaluate(()=>{
+          const issues=[];
+          const frame=n=>n.getBoundingClientRect();
+          const seen=n=>n && n.getClientRects().length && frame(n).height && frame(n).width;
+          const name=n=>n.id||n.className||n.localName;
+          for(const n of document.querySelectorAll("body,main,#wb,#wb :is(aside,header,section,dialog[open],div,form,button,fieldset)")){
+            if(!seen(n)||n.scrollWidth<=n.clientWidth+3||["hidden","clip"].includes(getComputedStyle(n).overflowX))continue;
+            issues.push(["overflow",name(n),n.scrollWidth-n.clientWidth]);
+          }
+          for(const group of document.querySelectorAll(".wb-actions,.wb-bar,.wb-chat-head,.wb-toolbar,.wb-addressees,.wb-row")){
+            if(!seen(group))continue;
+            const cells=Array.from(group.children).filter(seen);
+            for(let i=0;i<cells.length;i++)for(let j=i+1;j<cells.length;j++){
+              const a=frame(cells[i]),b=frame(cells[j]);
+              if(Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)<7)continue;
+              const delta=Math.abs(a.top+a.height/2-b.top-b.height/2);
+              if(delta>1||Math.min(a.right,b.right)-Math.max(a.left,b.left)>1)
+                issues.push(["align",name(group),name(cells[i]),name(cells[j]),delta]);
+            }
+          }
+          const headers=[".wb-left > .wb-bar",".wb-chat-head",".wb-right > .wb-bar"].map(s=>document.querySelector(s)).filter(seen);
+          if(headers.length===3&&Math.max(...headers.map(h=>frame(h).bottom))-Math.min(...headers.map(h=>frame(h).bottom))>1)
+            issues.push(["header baseline"]);
+          const composer=frame(document.querySelector("#wb_composer"));
+          if(composer.bottom>innerHeight+1||composer.top<0)issues.push(["clipped composer"]);
+          return issues;
+        });
+        if(issues.length)problems.push([name,width,issues.slice(0,5)]);
+        cases++;
+      }
+      await page.setViewportSize(size);
+    }
+    await geometry("contacts");
+    await click("[data-contact=dsh]");
+    await page.waitForSelector("#wb-price");
+    await shot("harness-rate");
+    await click("#wb-price");
+    assert.equal(await loc("#wb-price-dialog tbody tr").count(),6);
+    assert.equal(await loc("#wb-price-dialog").getAttribute("data-period"), await loc("#wb-price").getAttribute("data-period"));
+    await shot("harness-prices");
+    await geometry("harness-prices");
+    await page.keyboard.press("Escape");
+    await click("[data-contact=codex]");
+    assert(await loc("#wb-price").isHidden());
+    assert.equal(requests.filter(([u])=>u.endsWith("/send")).length,0);
+    // At narrow widths the only way to switch contacts is the compact drawer.
+    const fullSize=page.viewportSize();
+    await page.setViewportSize({width:330,height:600});
+    assert(await loc(".wb-left").isHidden());
+    await click("[data-show-left]");
+    await page.waitForSelector("#wb-contacts button");
+    await click("[data-hide-left]");
+    assert(await loc(".wb-left").isHidden());
+    await page.setViewportSize(fullSize);
+    await click('[data-start="paper"]');
+    assert.equal(await page.inputValue("#wb-kind"),"paper");
+    assert((await page.inputValue(text)).length>20);
+    await page.keyboard.press("Escape");await page.fill(text,"");
+    await click("#wb-source-btn");
+    await click("[data-source-row]");
+    await click('[data-source-row="1"]');
+    await page.selectOption("#wb-kind","memory");
+    await page.waitForFunction(()=>document.querySelector("#wb-material-results").textContent.includes("写作偏好"));
+    await page.locator("[data-source-row]").filter({hasText:"写作偏好"}).first().click();
+    await page.waitForFunction(()=>document.querySelector("#wb-material-body").textContent.includes("列明页码"));
+    await shot("materials");
+    await geometry("materials");
+    await click("#wb-material-add");
+    assert.equal(requests.filter(([u])=>u.endsWith("/send")).length,0);
+    await click("#wb-material-chips [data-clear]");
+    const meeting=await page.evaluate(async ()=>(await (await fetch("/api/workbench/materials?kind=minutes")).json()).items[0]);
+    assert(meeting.id);
+    await page.evaluate(id=>window.pmOpenWorkbench(new URL("/workbench?minutes="+id,location.origin)),meeting.id);
+    await page.waitForFunction(()=>document.querySelector("#wb-material-body").textContent.includes("需要核对取样密度"));
+    assert(!(await loc("#wb-material-body").innerText()).includes("仅供组内复核"));
+    await click("#wb-material-add");
+    await page.evaluate(id=>window.pmOpenWorkbench(new URL("/workbench?discussion="+id,location.origin)),meeting.id);
+    await page.waitForFunction(()=>document.querySelector("#wb-material-body").textContent.includes("仅供组内复核"));
+    assert((await loc("#wb-material-body").innerText()).includes("需要核对取样密度"));
+    await shot("meeting");
+    await click("#wb-material-add");
+    assert.equal(requests.filter(([u])=>u.endsWith("/send")).length,0);
+    await click("#wb-material-chips [data-clear]");
+    await click("#wb-setup");
+    assert((await loc("#wb-agent-list .wb-member").count())>=20);
+    await click('[data-profile=clone][data-key=codex]');
+    await page.fill('#wb-profile [name=label]',"复核员");
+    await page.fill('#wb-profile [name=role]',"独立检查测试结果");
+    await click('#wb-profile button[type=submit]');
+    await page.waitForSelector("#wb-profile-dialog",{state:"hidden"});
+    await page.waitForSelector("#wb-contacts [data-contact^=local_]");
+    await shot("directory");
+    await click('[data-profile=hide][data-key^=local_]');
+    await page.waitForSelector('[data-profile=show][data-key^=local_]');
+    assert.equal(await loc("#wb-contacts button").count(),5);
+    await click('[data-profile=show][data-key^=local_]');
+    await page.waitForSelector('[data-profile=remove][data-key^=local_]');
+    await click('[data-profile=remove][data-key^=local_]');
+    await click("#modal_ok");
+    await page.waitForSelector('[data-profile=remove][data-key^=local_]',{state:"hidden"});
+    await page.keyboard.press("Escape");
+    await click("#wb-group");
+    await page.fill("#wb-room-form [name=name]","取样偏差 · 交叉复核");
+    await page.check("#wb-roster [value=codex]");
+    await page.check("#wb-roster [value=claude]");
+    await shot("create");
+    await geometry("new group");
+    await click("#wb-room-form [data-confirm]");
+    await page.waitForSelector("#wb-targets [data-target=claude]");
+    await page.fill(text,"请分别核对");
+    assert(await loc("[data-send]").isDisabled());
+    await page.fill(text,"@Codex 检查两组样本的取样条件。\n@Claude 请独立复核讨论里的结论边界。");
+    await click("[data-relay]");
+    assert.equal(await loc("[data-relay]").getAttribute("aria-pressed"),"true");
+    await geometry("relay");
+    await click("[data-send]");
+    await loc(".wb-agent").nth(1).waitFor();
+    await loc("[data-stop]").waitFor({state:"hidden"});
+    const sent=requests.filter(([u])=>u.endsWith("/send"));
+    assert.deepEqual(sent[0][1].targets,["codex","claude"]);
+    assert.equal(sent[0][1].relay,true);
+    assert.equal(sent.length,1);
+    assert.equal(await loc(".wb-agent").count(),2);
+    assert(!(await loc("#wb_log").innerText()).includes("INTERNAL-HIDDEN"));
+    assert.equal(await loc("#wb_log details[open]").count(),0);
+    await shot("group");
+    await click("[data-handoff=claude]");
+    assert((await page.inputValue(text)).includes("先核对取样"));
+    assert.equal(await loc("[data-target=claude]").getAttribute("aria-pressed"),"true");
+    assert.equal(requests.filter(([u])=>u.endsWith("/send")).length,1);
+    await shot("review");
+    await page.fill(text,"还没有发出去的草稿");
+    await click("[data-contact=codex]");
+    assert.equal(await page.inputValue(text),"");
+    await click("[data-sid]");
+    assert.equal(await page.inputValue(text),"还没有发出去的草稿");
+    await page.fill(text,"");
+    await page.fill(text,"@Claude 请提出一条修改建议。");
+    await click("[data-send]");
+    await loc(".wb-agent").nth(2).waitFor();
+    assert.deepEqual(requests.filter(([u])=>u.endsWith("/send")).at(-1)[1].targets,["claude"]);
+    await loc("[data-stop]").waitFor({state:"hidden"});
+    await page.reload();
+    await loc(".wb-agent").nth(2).waitFor();
+    await page.emulateMedia({colorScheme:"dark"});
+    await geometry("history dark");
+    await shot("dark");
+    await page.emulateMedia({colorScheme:"light"});
+    await click("[data-contact=codex]");
+    await press("SLOW");
+    await page.waitForSelector("[data-stop]");
+    const direct=new URL(page.url()).searchParams.get("session");
+    assert(direct);
+    await click("[data-contact=claude]");
+    await press("ECHO <img src=x onerror=alert(1)> 仅限当前对话");
+    await loc(".wb-agent").first().waitFor();
+    assert.equal(await loc("#wb_log img:not(.wb-brand > img), #wb_log [onerror]").count(),0);
+    assert.equal(await loc('#wb_log img[src="x"]').count(),0);
+    await click(`[data-sid="${direct}"]`);
+    await click("[data-stop]");
+    await loc("[data-stop]").waitFor({state:"hidden"});
+    assert(!(await loc("#wb_log").innerText()).includes("仅限当前对话"));
+    await click("[data-retry]");
+    assert.equal(await page.inputValue(text),"SLOW");
+    await page.fill(text,"");
+    await click("#wb-attach");
+    await click("#wb-create-project");
+    await page.fill("#wb_new [data-folder-input]",project);
+    assert(!await loc("#wb_new [name=auto_approve]").isChecked());
+    assert(!await loc("#wb_new [name=library_access]").isChecked());
+    assert(!await loc("#wb_new [name=coding]").isChecked());
+    await page.check("#wb_new [name=coding]");
+    await page.check("#wb_new [name=auto_approve]");
+    await geometry("project");
+    await click("#wb_new button[type=submit]");
+    await click("#wb-use-project");
+    await page.waitForSelector("[data-office]");
+    await click("[data-office]");
+    await page.waitForSelector("#office-page :is(table,article)");
+    await page.keyboard.press("Escape");
+    await click('[data-file="notes.md"] [data-preview]');
+    await page.frameLocator("#wb-render").getByText("first draft").waitFor();
+    assert.equal(await loc("#wb-render").getAttribute("sandbox"),"");
+    await click("#wb-render-file");
+    assert((await loc("#wb-source").innerText()).includes("first draft"));
+    await click("#wb-file-add");
+    assert((await page.inputValue(text)).includes("notes.md"));
+    await page.fill(text,"");
+    await geometry("source");
+    await click(".wb-views [data-view=tasks]");
+    await page.selectOption("#wb-task-filter","project");
+    assert.equal(await loc("#wb-task-items [data-task]").count(),1);
+    await click("#wb-open-terminal");
+    assert.equal(await page.evaluate(()=>window.testCalls.length),0);
+    await page.fill("#wb-check","cancel");
+    await click("#wb-check-form button");
+    await page.waitForFunction(()=>window.testCalls.length===1 && !document.querySelector("#wb-shell").disabled);
+    assert.equal(await loc(".wb-pty").count(),0);
+    await click("#wb-shell");
+    await page.waitForFunction(()=>document.querySelector(".wb-pty")?.textContent.includes("本地测试"));
+    await page.keyboard.type("pwd");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(()=>document.querySelector(".wb-pty")?.textContent.includes("pwd"));
+    await page.fill("#wb-check","python3 -m pytest");
+    await click("#wb-check-form button");
+    await page.waitForSelector("#wb-exit.wb-passed");
+    assert.equal(await loc(".wb-pty").count(),2);
+    assert((await loc(".wb-pty:visible").textContent()).includes("18 passed"));
+    assert(!(await page.inputValue(text)).includes("passed"));
+    await shot("terminal");
+    await geometry("terminal");
+    await page.fill("#wb-check","false");
+    await click("#wb-check-form button");
+    await page.waitForSelector("#wb-exit.wb-failed");
+    await click("#wb-close-terminal");
+    await click("#wb-term-tabs [data-pty]");
+    await click("#wb-interrupt");
+    await page.waitForFunction(()=>window.testCalls.some(x=>x.op==="write" && atob(x.data)==="\x03"));
+    await click("#wb-close-terminal");await click("#modal_ok");
+    await page.waitForFunction(()=>window.testCalls.some(x=>x.op==="close"));
+    assert((await page.evaluate(()=>window.testCalls.filter(x=>x.op==="open"))).every(x=>x.cwd===project && x.rows>1 && x.cols>7));
+    assert(!requests.some(([url])=>url.includes("terminal")));
+    await click(".wb-views [data-view=project]");
+    await press("WRITE 请核对原始取样记录");
+    await page.waitForSelector("[data-diff-of]");
+    await click("[data-diff-of]");
+    await page.waitForSelector("[data-diff-body] .add");
+    assert((await loc("[data-diff-body]").innerText()).includes("请核对原始取样记录"));
+    await shot("changes");
+    await geometry("undo");
+    await click("[data-undo-file]");
+    await click("#modal_ok");
+    await loc("[data-undo-file]").waitFor({state:"hidden"});
+    assert(!fs.existsSync(project+"/response.md"));
+    assert.equal(fs.readFileSync(project+"/notes.md","utf8"),"first draft\n");
+    await click("[data-contact=claude]");
+    await press("SHELL fixture-only");
+    await page.waitForSelector('.wb-perm.pending [data-answer="allow"]');
+    assert(!fs.existsSync(project+"/checked.txt"));
+    await geometry("command approval");
+    await click('.wb-perm.pending [data-answer="deny"]');
+    await page.waitForFunction(()=>document.querySelector("#wb_log").textContent.includes("declined"));
+    assert(!fs.existsSync(project+"/checked.txt"));
+    await loc("[data-stop]").waitFor({state:"hidden"});
+    await press("SHELL fixture-only");
+    await click('.wb-perm.pending [data-answer="allow"]');
+    await page.waitForFunction(()=>document.querySelector("#wb_log").textContent.includes("approved"));
+    assert(fs.existsSync(project+"/checked.txt"));
+    await loc("[data-stop]").waitFor({state:"hidden"});
+    await click("[data-undo-file]");
+    await click("#modal_ok");
+    await loc("[data-undo-file]").waitFor({state:"hidden"});
+    assert(!fs.existsSync(project+"/checked.txt"));
+    console.log(JSON.stringify({workbench:problems.length?"check":"ok",cases,issues:problems.length,dispatch:true,relay:true,
+      history:true,stop:true,preview:true,undo:true,terminalBridgeFixture:true,markdown:true,projects:true,sidebar:true,minutes:true,permission:true}));
+    assert.equal(problems.length,0,JSON.stringify(problems.slice(0,20)));
+  } finally {await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

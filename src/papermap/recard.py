@@ -132,7 +132,7 @@ def stop(registry: Registry) -> int:
 
 def run_job(pipeline, job: dict, *, force: bool = False) -> str:
     """Regenerate one card. Raises on failure; the old card stays as it was."""
-    from . import ocr
+    from . import ocr, pdf_tasks
     from .extract import PROMPT_VERSION, extract_paper
     from .llm import BudgetExceeded, LLMNotConfigured
     from .pdf_extract import extract_for_llm
@@ -162,8 +162,8 @@ def run_job(pipeline, job: dict, *, force: bool = False) -> str:
     meta = json.loads(row["meta_json"] or "{}")
     meta.setdefault("title", row["title"])
     meta["doi"] = row["doi"]
-    text = extract_for_llm(path, int(config.llm.get("max_input_chars", 60000)),
-                           cache=ocr.cache_for(path, config.data_dir))
+    text = pdf_tasks.run(extract_for_llm, path, int(config.llm.get("max_input_chars", 60000)),
+                         cache=ocr.cache_for(path, config.data_dir))
     result = extract_paper(pipeline.llm, config, meta, text, pid)
     with pipeline._lock:  # noqa: SLF001 - not at the same time as an import writing this card
         now = registry.get_paper(pid)

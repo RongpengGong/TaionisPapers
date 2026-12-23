@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import threading
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from .. import appupdate, demo, feedback
+from .. import appupdate, demo, feedback, library_health
 from .. import backup as backup_mod
 
 
@@ -113,6 +112,10 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
     app.state.today_items = today_items
 
     # ------------------------------------------------------------ status check
+    @app.get("/api/status/storage")
+    def storage_details():
+        return library_health.storage_details(config)
+
     @app.get("/status", response_class=HTMLResponse)
     def status_page(request: Request):
         checks: list[dict] = []
@@ -161,10 +164,17 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
         wal = db.with_name(db.name + "-wal")
         size = db.stat().st_size + (wal.stat().st_size if wal.exists() else 0)
         add(tr("文献库"), tr("数据库"), "ok", f"{size / 1048576:.1f} MB · {db}")
-        kb_size = _dir_size(config.knowledge_dir)
+        storage = library_health.knowledge_usage(config.knowledge_dir)
+        kb_bytes = storage["total"]
+        if kb_bytes >= 1048576:
+            kb_size = f"{kb_bytes / 1048576:.0f} MB" if kb_bytes >= 10485760 else f"{kb_bytes / 1048576:.1f} MB"
+        else:
+            kb_size = f"{kb_bytes / 1024:.1f} KB" if kb_bytes >= 1024 else f"{kb_bytes} B"
         free = shutil.disk_usage(config.knowledge_dir).free
-        add(tr("文献库"), tr("知识库文件夹"), "warn" if free < 2 * 1024 ** 3 else "ok",
-            f"{kb_size / 1048576:.0f} MB · {tr('磁盘剩余')} {free / 1024 ** 3:.1f} GB")
+        add(tr("文献库"), tr("知识库文件夹"), "warn" if storage["partial"] or free < 2 * 1024 ** 3 else "ok",
+            f"{kb_size} · PDF × {storage['groups']['pdf']['count']} "
+            f"({storage['pdf_share']:.1f}%) · {tr('磁盘剩余')} {free / 1024 ** 3:.1f} GB")
+        checks[-1]["storage"] = storage
         trash_dir = config.data_dir / "trash"
         if trash_dir.exists():
             add(tr("文献库"), tr("回收站"), "ok", f"{_dir_size(trash_dir) / 1048576:.0f} MB")
@@ -231,7 +241,10 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
             raise HTTPException(400)
         if kind == "copies":
             return {"ok": True, "fixed": stuck.fix(pipeline, kind)}
-        threading.Thread(target=stuck.fix, args=(pipeline, kind), daemon=True).start()
+        # A paper becomes "done" before the follow-up indexes finish writing.
+        # Keep the connection alive until the whole repair has returned.
+        if not registry.start_worker(lambda: stuck.fix(pipeline, kind), f"status-fix-{kind}"):
+            raise HTTPException(503)
         return {"ok": True, "started": True}
 
     # ------------------------------------------------------------ update check

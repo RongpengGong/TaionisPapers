@@ -2,7 +2,7 @@
 {% from "_icons.html" import icon %}
 {% macro chat_list(chats, current=0, squad=0) %}
 <nav class="mr-chats" aria-label="{{ _("最近的会议") }}">
-{% for c in chats %}{% set on = c.id == (squad if c.squad else current) %}<a class="mr-chat{% if on %} on{% endif %}" href="{{ '/squad/' if c.squad else '/meetings/' }}{{ c.id }}"{% if on %} aria-current="page"{% endif %}>
+{% for c in chats %}{% set on = c.id == (squad if c.squad else current) %}<a class="mr-chat{% if on %} on{% endif %}" data-id="{{ c.id }}"{% if c.squad %} data-squad{% endif %} href="{{ '/squad/' if c.squad else '/meetings/' }}{{ c.id }}"{% if on %} aria-current="page"{% endif %}>
   <span class="mr-ava{{ ' squad' if c.squad }}" style="--hue:{{ c.hue }}" aria-hidden="true">{{ icon('squads') if c.squad else c.title[:1] }}</span>
   <span class="mr-chat-main"><b>{{ c.title }}</b><small>{% if c.squad %}{% if c.busy %}<i>{{ c.last }}</i>{% else %}{{ c.last }}{% endif %}{% elif c.busy %}<i>{{ _("讨论中") }}</i>{% elif c.closed %}{{ _("已结束") }} · {% endif %}{% if not c.busy and not c.squad %}{{ c.last }}{% endif %}</small></span>
   <time datetime="{{ c.at }}" data-short>{{ c.at[5:10] }}</time></a>
@@ -10,5 +10,5 @@
 </nav>
 {% endmacro %}
 {% macro squad_links() %}
-<nav class="mr-links small" aria-label="{{ _("成员与设置") }}"><a href="/squads">{{ _("成员与小队") }}</a><a href="/squads/settings">{{ _("成员用什么模型") }}</a></nav>
+<nav class="mr-links small" aria-label="{{ _("成员与设置") }}"><a href="/squads">{{ _("成员与小队") }}</a><a href="/squads/settings">{{ _("成员用什么模型") }}</a><button type="button" class="link" data-chat-trash>{{ _("最近删除") }}</button></nav>
 {% endmacro %}

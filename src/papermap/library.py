@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .kb_writer import USER_BEGIN, USER_END, atomic_write
+from .kb_writer import USER_BEGIN, USER_END
 from .registry import Registry
 
 log = logging.getLogger(__name__)
@@ -71,11 +71,7 @@ def ensure_notes(knowledge_dir: Path, kb_path: str, title: str, language: str, b
     if not p.exists():
         from . import notecards
 
-        p.parent.mkdir(parents=True, exist_ok=True)
-        header = notecards.header_for(title, language)
-        cards = [{"id": notecards.new_id(), "created": notecards.now(), "draft": False, "body": body.strip()}] \
-            if notecards.written(body) else []
-        atomic_write(p, notecards.serialize(header, cards))
+        notecards.ensure_file(p, title, language, body)
     return p
 
 
@@ -138,7 +134,7 @@ def place_pdfs(knowledge_dir: Path, imported_dir: Path, registry: Registry, pape
 def migrate_flat_layout(knowledge_dir: Path, registry: Registry, language: str) -> int:
     """Stage ≤4 layout papers/<stem>.md -> papers/<stem>/<stem>.md (+ notes file)."""
     moved = 0
-    for row in registry.query("SELECT id, kb_path, title FROM papers WHERE kb_path LIKE 'papers/%'"):
+    for row in registry.query("SELECT id, kb_path, title FROM papers WHERE kb_path LIKE 'papers/%' AND kb_path NOT LIKE 'papers/%/%'"):
         kb = row["kb_path"]
         if kb.count("/") != 1:
             continue

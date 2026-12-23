@@ -1,34 +1,61 @@
 {% extends "base.html" %}
 {% block title %}{{ _("搜索 - Taionis Papers") }}{% endblock %}
 {% block content %}
+{% macro url(start=0, type=kind, extended=expand) -%}
+/search?q={{ q|urlencode }}&amp;kind={{ type|urlencode }}&amp;sort={{ sort }}&amp;offset={{ start }}{% if extended %}&amp;expand=1{% endif %}
+{%- endmacro %}
+{% macro pager() %}
+{% if offset or more %}
+<nav class="row find-pager" aria-label="{{ _("搜索结果分页") }}">
+  {% if offset %}<a rel="prev" href="{{ url([offset-size,0]|max) }}">← {{ _("上一页") }}</a>{% endif %}
+  {% set count = jots|length if kind == "jot" else total %}
+  {% if count %}<span class="muted small">{{ offset + 1 }}–{{ offset + count }}</span>{% endif %}
+  {% if more %}<a rel="next" href="{{ url(offset+size) }}">{{ _("下一页") }} →</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+{% macro result_rows(rows, paper) %}
+<ul class="hits">
+{% for h in rows %}
+  <li><span class="kind-chip k-{{ h.kind }}">{{ _(kinds.get(h.kind, h.kind)) }}{% if h.page is not none %} p.{{ h.page + 1 }}{% endif %}</span>
+    {% if h.kind in ('page', 'annotation') and h.page is not none %}<a href="/reader/{{ paper.id }}?page={{ h.page + 1 }}&q={{ h.locate|urlencode }}{% if ' ' in h.locate %}&amp;phrase=1{% endif %}">{% else %}<a href="/?id={{ paper.id }}">{% endif %}{{ h.snippet|hl(terms) }}</a></li>
+{% endfor %}
+</ul>
+{% endmacro %}
 <h2>{{ _("全文搜索") }}</h2>
 <form method="get" action="/search" class="row search-form">
   <input type="search" name="q" value="{{ q|keep }}" placeholder="{{ _("搜索所有 PDF 正文、卡片、笔记、批注、译文……（多个词用空格分开，短语加引号）") }}" autofocus>
   <select name="kind" style="width:auto"><option value="">{{ _("全部内容") }}</option>{% for k, v in kinds.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ _(v) }}</option>{% endfor %}</select>
+  <select name="sort" style="width:auto" aria-label="{{ _("论文排序") }}"><option value="relevance">{{ _("按相关性") }}</option><option value="count" {{ 'selected' if sort == 'count' }}>{{ _("按命中次数") }}</option></select>
+  {% if expand %}<input type="hidden" name="expand" value="1">{% endif %}
   <button>{{ _("搜索") }}</button>
 </form>
 {% if q %}
-<p class="muted">{{ total }} {{ _("处命中，") }}{{ groups|length }} {{ _("篇论文") }}{% if jots %}{{ _("，") }}{{ jots|length }} {{ _("条随笔") }}{% endif %}{% if total >= 300 %}{{ _("（只显示前 300 处）") }}{% endif %}。</p>
+{% if related %}
+<p class="muted small"><a href="{{ url(0,kind,not expand) }}">{{ _("只搜原词") if expand else _("同时搜索同类术语") }}</a> · {{ related|join(" · ") }}</p>
+{% endif %}
+{% if split_terms and not expand %}<p class="muted small">{{ _("检索词") }} · {{ split_terms|join(" + ") }}</p>{% endif %}
+<div class="row find-summary">
+<p class="muted">{% if offset or more %}{{ _("本页") }} · {% endif %}{% if kind != "jot" %}{{ total }} {{ _("处命中，") }}{{ groups|length }} {{ _("篇论文") }}{% endif %}{% if jots %}{% if kind != "jot" %} · {% endif %}{{ jots|length }}{% if more_jots and not kind %}+{% endif %} {{ _("条随笔") }}{% endif %}</p>
+{{ pager() }}
+</div>
 {% if jots %}<section class="card search-group">
-  <a class="sg-title" href="/notes?q={{ q|urlencode }}">{{ _("随笔") }}</a>
-  <span class="muted small">{{ jots|length }} {{ _("条") }}</span>
-  <ul class="hits">{% for j in jots[:8] %}
+  <a class="sg-title" href="{{ url(0,'jot') }}">{{ _("随笔") }}</a>
+  <ul class="hits">{% for j in jots %}
     <li><span class="kind-chip k-jot">{{ when(j.created) }}</span> <a href="/notes#jot-{{ j.id }}">{{ j.snippet|hl(terms) }}</a></li>
-  {% endfor %}{% if jots|length > 8 %}<li class="small"><a href="/notes?q={{ q|urlencode }}">{{ _("还有") }} {{ jots|length - 8 }} {{ _("条…") }}</a></li>{% endif %}</ul>
+  {% endfor %}{% if not kind and more_jots %}<li class="small"><a href="{{ url(0,'jot') }}">{{ _("查看全部随笔命中") }} →</a></li>{% endif %}</ul>
 </section>{% endif %}
 {% for g in groups %}
 <section class="card search-group">
   <a class="sg-title" href="/?id={{ g.paper.id }}">{{ g.paper.title }}</a>
   <span class="muted small">{{ g.paper.first_author or '' }} {{ g.paper.year or '' }} · {{ g.paper.journal or '' }} · {{ g.hits|length }} {{ _("处") }}</span>
-  <ul class="hits">
-  {% for h in g.hits[:8] %}
-    <li><span class="kind-chip k-{{ h.kind }}">{{ kinds.get(h.kind, h.kind) }}{% if h.page is not none %} p.{{ h.page + 1 }}{% endif %}</span>
-      {% if h.kind in ('page', 'annotation') and h.page is not none %}<a href="/reader/{{ g.paper.id }}?page={{ h.page + 1 }}&q={{ q|urlencode }}">{% else %}<a href="/?id={{ g.paper.id }}">{% endif %}{{ h.snippet|hl(terms) }}</a></li>
-  {% endfor %}
-  {% if g.hits|length > 8 %}<li class="muted small">{{ _("还有") }} {{ g.hits|length - 8 }} {{ _("处…") }}</li>{% endif %}
-  </ul>
+  {{ result_rows(g.hits[:8],g.paper) }}
+  {% if g.hits|length > 8 %}<details><summary class="muted small">{{ _("还有") }} {{ g.hits|length - 8 }} {{ _("处…") }}</summary>
+    {{ result_rows(g.hits[8:],g.paper) }}
+  </details>{% endif %}
 </section>
 {% else %}{% if not jots %}<p class="muted">{{ _("没有找到。") }}{% if not indexed %}{{ _("索引还在后台建立，稍后再试。") }}{% endif %}</p>{% endif %}{% endfor %}
+{% if total or jots %}{{ pager() }}{% endif %}
 {% else %}
 <p class="muted">{{ _("已建立索引的论文：") }}{{ indexed }} {{ _("篇。新论文、笔记、批注和译文会自动加入索引。") }}</p>
 {% endif %}

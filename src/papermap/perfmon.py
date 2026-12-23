@@ -32,7 +32,43 @@ _done: deque[tuple[str, float, float]] = deque(maxlen=50)  # (path, start, end):
 _lock = threading.Lock()
 _started = False
 _log: Path | None = None
+_log_lock = threading.Lock()
+_LOG_LIMIT = 2_000_000
 _since = time.time()
+_foreground = True  # web-only and desktop hosts without window notifications
+_sampling = threading.Event()
+_sampling.set()
+_resumed = 0.0
+_parked: set[asyncio.Future] = set()
+
+
+def _resume(waiter: asyncio.Future, began: float) -> None:
+    if not waiter.done():
+        waiter.set_result(began)
+
+
+def _update_sampling() -> None:
+    """Under _lock. Do not schedule 25 ms timers for an idle background app."""
+    global _resumed
+    if not (_foreground or _inflight):
+        _sampling.clear()
+    elif not _sampling.is_set():
+        began = time.perf_counter()
+        _resumed = began
+        _sampling.set()
+        for waiter in _parked:
+            try:
+                waiter.get_loop().call_soon_threadsafe(_resume, waiter, began)
+            except RuntimeError:  # loop closed during shutdown
+                pass
+        _parked.clear()
+
+
+def set_foreground(active: bool) -> None:
+    global _foreground
+    with _lock:
+        _foreground = active
+        _update_sampling()
 
 
 def _where(frame) -> str:
@@ -76,22 +112,31 @@ def _record(kind: str, late: float, detail: list[str]) -> None:
         _stalls.append(item)
     if _log is not None:
         try:
-            with _log.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(item, ensure_ascii=False) + "\n")
+            # A desktop session may last weeks. Enforce the limit during
+            # that session as well as at startup, without locking requests.
+            line = json.dumps(item, ensure_ascii=False) + "\n"
+            with _log_lock:
+                if _log.exists() and _log.stat().st_size + len(line.encode("utf-8")) > _LOG_LIMIT:
+                    _log.replace(_log.with_suffix(".old.jsonl"))
+                with _log.open("a", encoding="utf-8") as fh:
+                    fh.write(line)
         except OSError:
             pass
 
 
 def _gil_probe() -> None:
     me = threading.get_ident()
-    nxt = time.perf_counter() + TICK
     while True:
+        if not _sampling.is_set():
+            _sampling.wait()
+        began = time.perf_counter()
         time.sleep(TICK)
         now = time.perf_counter()
-        late = now - nxt
-        if late > STALL:
+        # A request or a window may have woken the probe during a coalesced
+        # sleep. Exclude time spent parked before this foreground interval.
+        late = now - max(began, _resumed) - TICK
+        if late > STALL and _sampling.is_set():
             _record("gil", late, _busy_threads(me))
-        nxt = time.perf_counter() + TICK
 
 
 def start(logs_dir: Path | None = None) -> None:
@@ -102,8 +147,8 @@ def start(logs_dir: Path | None = None) -> None:
     _started = True
     if logs_dir is not None:
         _log = Path(logs_dir) / "perf.jsonl"
-        try:  # keep the log small: only the latest run's stalls and the one before
-            if _log.exists() and _log.stat().st_size > 2_000_000:
+        try:
+            if _log.exists() and _log.stat().st_size > _LOG_LIMIT:
                 _log.replace(_log.with_suffix(".old.jsonl"))
         except OSError:
             pass
@@ -114,21 +159,36 @@ async def loop_probe() -> None:
     """Run on the server's event loop: how late are its callbacks, and which requests were in flight."""
     loop = asyncio.get_running_loop()
     while True:
-        t0 = loop.time()
-        await asyncio.sleep(TICK)
-        late = loop.time() - t0 - TICK
+        with _lock:
+            waiter = None if _sampling.is_set() else loop.create_future()
+            if waiter is not None:
+                _parked.add(waiter)
+        if waiter is None:
+            began = time.perf_counter()
+            await asyncio.sleep(TICK)
+        else:
+            try:
+                # Count from the wake signal, even if the first request
+                # blocks this loop and finishes before the probe runs.
+                began = await waiter
+            finally:
+                with _lock:
+                    _parked.discard(waiter)
+        now = time.perf_counter()
+        began = max(began, _resumed)
+        late = now - began - TICK
         if late > STALL:
-            now = time.perf_counter()
-            began = now - late - TICK
             with _lock:
                 busy = [f"{path} ({(now - start) * 1000:.0f} ms)" for path, start in _inflight.values()]
                 busy += [f"{path} ({(end - start) * 1000:.0f} ms)" for path, start, end in _done if end >= began]
-            _record("loop", late, busy[:6])
+            if busy or _sampling.is_set():
+                _record("loop", late, busy[:6])
 
 
 def request_started(key: int, path: str) -> None:
     with _lock:
         _inflight[key] = (path, time.perf_counter())
+        _update_sampling()
 
 
 def request_finished(key: int) -> None:
@@ -136,6 +196,7 @@ def request_finished(key: int) -> None:
         item = _inflight.pop(key, None)
         if item is not None:
             _done.append((item[0], item[1], time.perf_counter()))
+            _update_sampling()
 
 
 def summary(window: float = 3600.0) -> dict:

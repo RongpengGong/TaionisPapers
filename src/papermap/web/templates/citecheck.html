@@ -23,6 +23,12 @@
         <button type="button" class="ghost-btn danger-btn" data-cc="delete">{{ _("删除") }}</button></div>
       <p class="small">{{ current["items"] }} {{ _("处引用") }} · {{ current.papers }} {{ _("篇在文献库里") }}{% if current.refs.entries %} · {{ _("参考文献表") }} {{ current.refs.entries }} {{ _("条，对上") }} {{ current.refs.matched }} {{ _("条") }}{% endif %}
         {% if current.status == 'error' %}<span class="err-text"> · {{ current.message }}</span>{% endif %}</p>
+      {% if current.warnings %}
+      <details class="notice small" open><summary>{{ _("书目一致性初查") }} · {{ current.warnings|length }}</summary>
+        <p>{{ _("仅供复核，未识别的格式可能导致漏判。最多显示 300 项。") }}</p>
+        <ul>{% for warning in current.warnings %}<li><strong>{{ _(warning.reason) }}</strong> · {{ warning.detail }}</li>{% endfor %}</ul>
+      </details>
+      {% endif %}
       <div class="cc-filters">
         <button type="button" class="purpose-chip on" data-ccf="">{{ _("全部") }} {{ rows|length }}</button>
         {% for k in ['contradicts', 'not_found', 'partial', 'unclear', 'supports', 'not_in_library', 'no_text', 'pending'] if c.get(k) %}

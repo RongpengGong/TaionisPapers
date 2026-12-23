@@ -5,7 +5,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from .. import citecheck, clips, writing
+from .. import citecheck, clips, projects, writing, writing_review
 from .. import purposes as _purposes
 
 MAX_DOCX = 30 * 1024 * 1024
@@ -20,6 +20,9 @@ def mount_writing(app, config, registry, pipeline, render, json_body, md_html, t
 
     def scopes():
         out = [("star", "★ " + tr("星标"))]
+        projects.ensure_schema(registry)
+        out += [(f"p:{r['id']}", tr("研究项目") + " · " + r["name"]) for r in registry.query(
+            "SELECT id, name FROM research_projects WHERE status='active' ORDER BY updated_at DESC")]
         out += [(f"u:{u['tag']}", "# " + tr(str(u["label"]))) for u in _purposes.counts(registry)]
         out += [(str(g["id"]), "　" * g["depth"] + g["name"]) for g in flat_tree(registry.collection_tree())]
         out += [(f"f:{f['slug']}", tr("学科") + " · " + (f["name_zh"] or f["name_en"])) for f in registry.active_fields()
@@ -29,7 +32,9 @@ def mount_writing(app, config, registry, pipeline, render, json_body, md_html, t
     def draft_view(d: dict) -> dict:
         return {"id": d["id"], "topic": d["topic"], "html": md_html(d["text"]), "markdown": writing.markdown(d),
                 "refs": [md_html(r) for r in d["refs"]], "cited": d["cited"], "gaps": d["gaps"],
-                "model": d["model"], "cost": d["cost_usd"] or 0, "style": d["style"]}
+                "model": d["model"], "cost": d["cost_usd"] or 0, "style": d["style"],
+                "raw": d["raw"], "audit": writing_review.audit(registry, d), "parent": d["parent"],
+                "scope": d["scope"], "language": d["language"]}
 
     # ------------------------------------------------------------ writing
     @app.get("/write", response_class=HTMLResponse)
@@ -40,19 +45,48 @@ def mount_writing(app, config, registry, pipeline, render, json_body, md_html, t
                 current = draft_view(writing.get(registry, id))
             except ValueError:
                 current = None
+        if current and not scope and not ids:
+            scope = current["scope"]
+            if scope.startswith("ids:"):
+                ids, scope = scope[4:], ""
         return render(request, "write.html", scopes=scopes(), history=writing.history(registry), current=current,
                       scope=scope, ids=ids, langs=writing.LANGS, default_lang="zh" if config.output_language == "zh" else "en")
+
+    @app.post("/api/write/sources")
+    async def api_sources(request: Request):
+        body = await json_body(request)
+        ids = [int(x) for x in str(body.get("ids") or "").split(",") if x.strip().isdigit() and len(x) <= 16]
+        try:
+            rows = await run_in_threadpool(writing.source_list, registry, str(body.get("scope", "")), ids)
+            return {"ok": True, "papers": rows}
+        except ValueError as exc:
+            return {"ok": False, "message": tr(str(exc))}
+
+    @app.post("/api/write/{draft_id}/revise")
+    async def api_revise(draft_id: int, request: Request):
+        body = await json_body(request)
+        try:
+            d = await run_in_threadpool(writing.revise, registry, draft_id, str(body.get("raw") or ""))
+            return {"ok": True, "id": d["id"]}
+        except ValueError as exc:
+            return {"ok": False, "message": tr(str(exc))}
 
     @app.post("/api/write")
     async def api_write(request: Request):
         body = await json_body(request)
-        ids = [int(x) for x in str(body.get("ids") or "").split(",") if x.strip().isdigit()]
+        ids = [int(x) for x in str(body.get("ids") or "").split(",") if x.strip().isdigit() and len(x) <= 16]
+        task = registry.activity.start("writing", "/write") if body.get("local") is not True else None
+        d = None
         try:
             d = await run_in_threadpool(writing.write, config, registry, pipeline.llm, str(body.get("topic", "")),
                                         str(body.get("scope", "")), ids, str(body.get("style") or "author_year"),
-                                        str(body.get("language") or "en"), str(body.get("length") or "medium"))
+                                        str(body.get("language") or "en"), str(body.get("length") or "medium"),
+                                        body.get("selected"), local=body.get("local") is True)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "message": tr(str(exc))}
+        finally:
+            if task:
+                task.finish("done" if d is not None else "error", href=f"/write?id={d['id']}" if d is not None else None)
         return {"ok": True, **draft_view(d)}
 
     @app.post("/api/write/{draft_id}/style")
@@ -159,7 +193,7 @@ def mount_writing(app, config, registry, pipeline, render, json_body, md_html, t
     @app.get("/citecheck/{run_id}.md")
     def citecheck_report(run_id: int):
         try:
-            text = citecheck.report_md(registry, run_id, {k: tr(v) for k, v in VERDICT_LABELS.items()})
+            text = citecheck.report_md(registry, run_id, {k: tr(v) for k, v in VERDICT_LABELS.items()}, tr)
         except ValueError:
             raise HTTPException(404) from None
         return Response(text, media_type="text/markdown; charset=utf-8",

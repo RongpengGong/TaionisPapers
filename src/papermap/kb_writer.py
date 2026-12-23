@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+import secrets
+import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -10,23 +13,38 @@ import yaml
 
 from .doi import slug as doi_slug
 
+# Bound the number of locks independently of the size of the library. Legacy
+# inline edits and generated-card refreshes must preserve each other's fields.
+_CARD_LOCKS = tuple(threading.Lock() for _ in range(64))
+
+
+def _card_lock(path: Path):
+    return _CARD_LOCKS[hash(path) % len(_CARD_LOCKS)]
+
+
 def atomic_write(path: Path, text: str, attempts: int = 5) -> None:
     """Write via temp file + rename. On Windows the rename fails while another
     program (e.g. an editor) holds the file, so retry briefly."""
-    import time
-
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, "utf-8")
-    for i in range(attempts):
-        try:
-            tmp.replace(path)
-            return
-        except PermissionError:
-            if i == attempts - 1:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.3 * (i + 1))
+    # A shared <name>.tmp allowed another writer to replace a file while
+    # this writer still had it open. Keep the staging name short and private
+    # to this call, on the same filesystem, with the usual creation mode.
+    tmp = path.with_name(f".papermap-{secrets.token_hex(12)}.tmp")
+    stream = tmp.open("x", encoding="utf-8")
+    try:
+        with stream:
+            stream.write(text)
+        for i in range(max(1, attempts)):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:
+                if i + 1 >= attempts:
+                    raise
+                time.sleep(0.3 * (i + 1))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 USER_BEGIN = "<!-- user:begin -->"
@@ -295,12 +313,13 @@ def read_user_section(path: Path) -> str | None:
 
 def write_user_section(path: Path, text: str) -> None:
     """Replace only the user's block (edited from the app); everything else stays as generated."""
-    body = path.read_text("utf-8")
-    pattern = re.escape(USER_BEGIN) + r"\n?.*?\n?" + re.escape(USER_END)
-    if not re.search(pattern, body, re.DOTALL):
-        raise ValueError("这个页面没有「我的笔记」区域")
-    text = text.replace(USER_BEGIN, "").replace(USER_END, "").strip("\n")
-    atomic_write(path, re.sub(pattern, lambda _: f"{USER_BEGIN}\n{text}\n{USER_END}", body, count=1, flags=re.DOTALL))
+    with _card_lock(path):
+        body = path.read_text("utf-8")
+        pattern = re.escape(USER_BEGIN) + r"\n?.*?\n?" + re.escape(USER_END)
+        if not re.search(pattern, body, re.DOTALL):
+            raise ValueError("这个页面没有「我的笔记」区域")
+        text = text.replace(USER_BEGIN, "").replace(USER_END, "").strip("\n")
+        atomic_write(path, re.sub(pattern, lambda _: f"{USER_BEGIN}\n{text}\n{USER_END}", body, count=1, flags=re.DOTALL))
 
 
 def read_added(path: Path) -> str | None:
@@ -337,11 +356,12 @@ def write_card(
         from .library import ensure_notes
 
         ensure_notes(knowledge_dir, rel, meta.get("title", ""), language)
-    text = render_card(
-        meta, card, file_paths, all_dois, language,
-        user_section=read_user_section(path), added=read_added(path), fields=fields,
-        stem=stem, has_pdf=bool(stem) and (path.parent / f"{stem}.pdf").exists(), collections=collections,
-        reading=reading, override=override,
-    )
-    atomic_write(path, text)
+    with _card_lock(path):
+        text = render_card(
+            meta, card, file_paths, all_dois, language,
+            user_section=read_user_section(path), added=read_added(path), fields=fields,
+            stem=stem, has_pdf=bool(stem) and (path.parent / f"{stem}.pdf").exists(), collections=collections,
+            reading=reading, override=override,
+        )
+        atomic_write(path, text)
     return rel

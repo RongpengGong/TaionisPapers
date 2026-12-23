@@ -126,6 +126,17 @@ def test_autostart_command_for_packaged_app(monkeypatch, tmp_path):
     assert cmd[0].endswith("MacOS/Taionis Papers") and cmd[-2:] == ["app", "--background"]
 
 
+def test_companion_autostart_points_to_desktop(tmp_path, monkeypatch):
+    import sys
+    from papermap import autostart
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    for platform, suffix, name in (("darwin", "", "Taionis Papers"), ("win32", ".exe", "TaionisPapers")):
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(sys, "executable", str(tmp_path / ("PaperMap-service" + suffix)))
+        assert autostart.command(tmp_path / "config.yaml")[0] == str(tmp_path / (name + suffix))
+
+
 def test_tray_icon_assets_exist():
     from importlib import resources
     static = resources.files("papermap.web").joinpath("static")

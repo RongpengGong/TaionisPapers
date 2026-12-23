@@ -12,14 +12,17 @@ const assert = require("node:assert/strict");
 const requests = [], notices = [], events = {}, timers = [];
 const next = {href:"https://local/track?status=new&offset=25"};
 const counts = {new:{textContent:30}, wanted:{textContent:2}, imported:{textContent:4}, later:{textContent:0}};
-const root = {dataset:{status:"new"}, addEventListener(name, fn) { events[name] = fn; }};
+const waiting = {disabled:true, removeAttribute(key) { assert.equal(key,"data-tr-init"); }};
+const root = {dataset:{status:"new"}, addEventListener(name, fn) { events[name] = fn; },
+  querySelectorAll(s) { return s === "[data-tr-init]" ? [waiting] : []; }};
 const button = {addEventListener() {}};
 global.document = {
   body:{dataset:{}},
   getElementById: id => ({tracking:root, "tr-run":button, "tr-author-q":button})[id],
   querySelector: s => counts[s.match(/status="(.*?)"/)[1]],
 };
-global.window = {pmToast: m => notices.push(m)};
+const refreshes = [];
+global.window = {pmToast: m => notices.push(m), dispatchEvent: e => { refreshes.push(e.type); return true; }};
 global.location = {search:"", hash:""};
 global.t = s => s;
 global.fetch = (url, opts) => new Promise((resolve, reject) => {
@@ -29,6 +32,7 @@ global.fetch = (url, opts) => new Promise((resolve, reject) => {
 global.requestAnimationFrame = fn => fn();
 global.setTimeout = (fn, delay) => timers.push({fn, delay});
 require(process.argv[1]);
+assert.equal(waiting.disabled,false);
 const classes = new Set();
 const card = {dataset:{cand:"7"}, style:{}, classList:classes, querySelectorAll: () => controls,
   parentElement:{querySelector: s => s === "[data-next-candidates]" ? next : {}}, remove() { this.removed = true; }};
@@ -51,11 +55,13 @@ const state = () => [...Object.values(counts).map(x => Number(x.textContent)), +
     assert.deepEqual(state(), [30,2,4,0,25]);
   }
   assert.equal(notices.length, 2);
+  assert.deepEqual(refreshes, []);
   const retry = click(0);
   requests.at(-1).reply({ok:true,pending:true}); await new Promise(r=>setImmediate(r));
   assert.deepEqual(state(), [29,3,4,0,24]);
   click(1);
   assert.equal(requests.length, 3); // also ignore clicks during the collapse animation
+  assert.deepEqual(refreshes, ["pm-activity"]);
   timers.find(x=>x.delay===320).fn();
   assert.ok(card.removed);
   timers.find(x=>x.delay===1000).fn(); await new Promise(r=>setImmediate(r));
@@ -63,5 +69,6 @@ const state = () => [...Object.values(counts).map(x => Number(x.textContent)), +
   requests.at(-1).reply({running:false,unknown:true});
   await retry; await new Promise(r=>setImmediate(r));
   assert.deepEqual(state(), [29,3,4,0,24]); // unknown completion must not count as an import
+  assert.deepEqual(refreshes, ["pm-activity"]);
 })().catch(err => { console.error(err); process.exitCode = 1; });
 """, str(script))

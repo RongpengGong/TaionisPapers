@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import logging
 import re
+import socket
+import ssl
 import threading
 import time
+import urllib.request
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -27,6 +31,55 @@ class MetadataUnavailable(Exception):
     """Transient failure (network, 5xx, rate limit): retry later."""
 
 
+class SourceUnavailable(MetadataUnavailable):
+    """Stop trying the same unreachable source for the rest of this tracking pass."""
+
+    def __init__(self, message: str, *, temporary: bool = False):
+        super().__init__(message)
+        self.temporary = temporary
+
+
+def _backoff(value: str, delay: float) -> float:
+    if value.isascii() and value.isdigit():
+        return float(value)
+    try:
+        return max(0., parsedate_to_datetime(value).timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return delay
+
+
+def _network_reason(exc: httpx.HTTPError) -> str:
+    # httpx wraps the original OSError in httpcore exceptions. Neither the
+    # exception message nor the URL may be copied to the library or the UI.
+    cause = exc
+    chain = []
+    while cause is not None and len(chain) < 10:
+        chain.append(cause)
+        cause = cause.__cause__ or cause.__context__
+    if any(isinstance(c, ssl.SSLCertVerificationError) or
+           "CERTIFICATE_VERIFY_FAILED" in str(c).upper() for c in chain):
+        return "TLS certificate verification failed"
+    if any(isinstance(c, ssl.SSLEOFError) or "UNEXPECTED_EOF_WHILE_READING" in str(c) for c in chain):
+        return "TLS handshake interrupted"
+    if any(isinstance(c, socket.gaierror) for c in chain):
+        return "DNS resolution failed"
+    if isinstance(exc, httpx.TimeoutException):
+        return type(exc).__name__
+    if isinstance(exc, httpx.ProxyError):
+        return "ProxyError"
+    if any(isinstance(c, ssl.SSLError) or "SSL" in str(c).upper() for c in chain):
+        return "TLS connection failed"
+    if isinstance(exc, httpx.ConnectError):
+        return "ConnectError"
+    return type(exc).__name__
+
+
+def _proxy_snapshot():
+    # httpx loads the system proxy once, when its connection pool is created.
+    # A running desktop app can outlive a network change. Do not retain proxy credentials.
+    return hash(tuple(sorted(urllib.request.getproxies().items())))
+
+
 class MetadataClient:
     def __init__(
         self,
@@ -43,12 +96,14 @@ class MetadataClient:
         ua = f"PaperMap/{__version__}"
         if self.email:
             ua += f" (mailto:{self.email})"
+        self._proxies = _proxy_snapshot() if transport is None else None
         self.http = httpx.Client(
             headers={"User-Agent": ua},
-            timeout=httpx.Timeout(20.0, connect=10.0),
+            timeout=httpx.Timeout(30.0, connect=15.0),
             transport=transport,
             follow_redirects=True,
         )
+        self._system_pool = self.http if transport is None else None
         self.retries = retries
         self.min_interval_s = min_interval_s
         self._last_call: dict[str, float] = {}
@@ -56,8 +111,8 @@ class MetadataClient:
 
     # -- HTTP ----------------------------------------------------------------
     def _get_json(self, url: str, params: dict | None = None, cache: bool = True) -> Any | None:
-        full = str(httpx.URL(url, params=params or {}))
-        cache_key = re.sub(r"([?&])(api_key|mailto)=[^&]*&?", r"\1", full).rstrip("?&")
+        public = {k: v for k, v in (params or {}).items() if k not in ("api_key", "mailto", "email")}
+        cache_key = str(httpx.URL(url, params=public))
         if cache:
             hit = self.registry.cache_get(cache_key, OK_TTL)
             if hit is not None:
@@ -67,46 +122,83 @@ class MetadataClient:
                 if status == 404 and self.registry.cache_get(cache_key, MISS_TTL):
                     return None
 
-        host = httpx.URL(url).host
-        delay = 1.0
-        for attempt in range(self.retries + 1):
-            self._throttle(host)
-            try:
-                resp = self.http.get(url, params=params)
-            except httpx.HTTPError as exc:
-                if attempt >= self.retries:
-                    raise MetadataUnavailable(f"{host}: {exc}") from exc
-                time.sleep(delay)
-                delay *= 2
-                continue
-            if resp.status_code == 404:
-                if cache:
-                    self.registry.cache_put(cache_key, 404, None)
-                return None
-            if resp.status_code in (429, 500, 502, 503, 504):
-                retry_after = resp.headers.get("Retry-After", "")
-                # a used-up daily quota answers with hours: report it instead of holding the caller
-                if attempt >= self.retries or retry_after.isdigit() and int(retry_after) > 60:
-                    raise MetadataUnavailable(f"{host}: HTTP {resp.status_code}")
-                time.sleep(float(retry_after) if retry_after.isdigit() else delay)
-                delay *= 2
-                continue
-            if resp.status_code >= 400:
-                # e.g. 400 for a malformed DOI: treat as "not found", do not retry
-                log.warning("%s returned HTTP %s", full, resp.status_code)
-                return None
-            body = resp.json()
+        resp = self.request(url, params, as_json=True)
+        if resp.status_code == 404:
             if cache:
-                self.registry.cache_put(cache_key, 200, body)
-            return body
-        return None
+                self.registry.cache_put(cache_key, 404, None)
+            return None
+        if resp.status_code >= 400:
+            if not cache:  # discovery must not turn a rejected query into an empty success
+                raise MetadataUnavailable(f"{httpx.URL(url).host}: HTTP {resp.status_code}")
+            log.warning("%s returned HTTP %s", httpx.URL(url).host, resp.status_code)
+            return None
+        body = resp.json()
+        if cache:
+            self.registry.cache_put(cache_key, 200, body)
+        return body
 
-    def _throttle(self, host: str) -> None:
+    def request(self, url: str, params: dict | None, *, interval: float = 0.,
+                as_json: bool = False, timeout: httpx.Timeout | None = None) -> httpx.Response:
+        """Bounded retries on the configured transport, preserving proxy and TLS policy."""
+        host = httpx.URL(url).host
+        pubmed = host == "eutils.ncbi.nlm.nih.gov"
+        protected = pubmed or host == "www.ebi.ac.uk"
+        options = {"timeout": timeout} if timeout is not None else {}
+        if protected:
+            options["follow_redirects"] = False
+        retries = min(self.retries, 1) if pubmed else self.retries
+        reconnect = False
+        for attempt in range(retries + 1):
+            self._throttle(host, interval)
+            delay = 2 ** min(attempt, 4)
+            try:
+                if self.http is self._system_pool and (reconnect or self._proxies != _proxy_snapshot()):
+                    # A clean pool re-reads network settings and discards stale
+                    # tunnels. Never close another thread's in-flight connection.
+                    with httpx.Client(headers={"User-Agent": self.http.headers["User-Agent"]},
+                                      timeout=self.http.timeout, follow_redirects=True) as fresh:
+                        resp = fresh.get(url, params=params, **options)
+                else:
+                    resp = self.http.get(url, params=params, **options)
+            except httpx.HTTPError as exc:
+                reason = _network_reason(exc)
+                if reason == "TLS certificate verification failed":
+                    raise SourceUnavailable(f"{host}: {reason}") from None
+                if attempt >= retries:
+                    temporary = isinstance(exc, (httpx.NetworkError, httpx.TimeoutException,
+                                                 httpx.ProxyError, httpx.RemoteProtocolError))
+                    raise SourceUnavailable(f"{host}: {reason}", temporary=temporary) from None
+                reconnect = True
+            else:
+                status = resp.status_code
+                if protected and 300 <= status < 400:
+                    raise SourceUnavailable(f"{host}: unexpected redirect")
+                if status in (401, 403, 407):
+                    raise SourceUnavailable(f"{host}: HTTP {status}")
+                if status in (408, 429, 500, 502, 503, 504):
+                    delay = _backoff(resp.headers.get("Retry-After", "").strip(), delay)
+                    if attempt >= retries or delay > 60:
+                        raise SourceUnavailable(f"{host}: HTTP {status}", temporary=True)
+                elif as_json and status < 400:
+                    try:
+                        resp.json()
+                    except ValueError:
+                        if attempt >= retries:
+                            raise SourceUnavailable(f"{host}: invalid JSON") from None
+                    else:
+                        return resp
+                else:
+                    return resp
+            time.sleep(delay)
+        raise SourceUnavailable(f"{host}: no response")
+
+    def _throttle(self, host: str, interval: float = 0.) -> None:
         with self._lock:
-            wait = self._last_call.get(host, 0) + self.min_interval_s - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            self._last_call[host] = time.monotonic()
+            now = time.monotonic()
+            slot = max(now, self._last_call.get(host, 0) + max(interval, self.min_interval_s))
+            self._last_call[host] = slot
+        if slot > now:
+            time.sleep(slot - now)
 
     def _crossref_params(self) -> dict:
         return {"mailto": self.email} if self.email else {}

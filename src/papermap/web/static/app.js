@@ -9,7 +9,7 @@
   const sidebarScrollKey = settingsPage ? "papermap.settingsSidebarScroll" : "papermap.sidebarScroll";
   const libraryPages = new Set(["/", "/search", "/qa", "/evidence", "/map", "/fields", "/handbooks", "/concepts",
     "/figures", "/resources", "/citations", "/review", "/compare", "/digest", "/notes", "/clips", "/tracking", "/projects",
-    "/write", "/citecheck", "/squads", "/concepts"]);
+    "/write", "/citecheck", "/squads", "/memory", "/tracking/brief", "/study"]);
   function libraryLocation(value) {
     if (!value) return null;
     try {
@@ -483,7 +483,45 @@
   // ------------------------------------------------------------ split view
   const list = document.getElementById("paper_list");
   const detail = document.getElementById("detail");
-  const library = list && window.pmLibraryList(list, openPaper, toast);
+  const library = list && (window.pmVirtualLibrary || window.pmLibraryList)(list, openPaper, toast);
+  const workspace = detail && library && window.pmReadingWorkspace?.(detail, library, openPaper);
+  // The host waits for a successful save before ending the local HTTP service.
+  // Collect the paper card, paper notes and any open jot/knowledge editors.
+  window.pmSaveBeforeQuit = async () => {
+    const panel = detail?.querySelector(".panel");
+    const streams = [...document.querySelectorAll("[data-note-stream]")].map(el => el._pmStream).filter(Boolean);
+    const knowledge = [...document.querySelectorAll("[data-kb-notes]")].map(el => el._pmSave).filter(Boolean);
+    const reader = panel?.querySelector(".pdf-col iframe")?.contentWindow || window;
+    const results = await Promise.all([panel?._pmCard?.save(), reader.pmReaderFlush?.(), window.pmDraftFlush?.(), window.pmResearchFlush?.(),
+      ...streams.map(stream => stream.leave()), ...knowledge.map(save => save())]);
+    if (results.includes(false) || panel?._pmCard?.pending || streams.some(stream => stream.pending)) return false;
+    const studyState = await window.pmStudyFlush?.();
+    if (studyState === false) return false;
+    const state = studyState || workspace?.snapshot?.(panel);
+    if (state && window.pmDesktop?.engine === "tauri") {
+      // The reading snapshot is disposable. A full disk must not trap a user
+      // in the application after the actual editors have saved successfully.
+      try {
+        const response = await fetch("/api/study/workspace", {method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({csrf, state}), signal:AbortSignal.timeout(2500)});
+        if (!response.ok) throw Error();
+      } catch { toast(t("未能保存阅读布局。")); }
+    }
+    return true;
+  };
+  const multiIds = () => library?.selection?.() ?? (list ? [...list.querySelectorAll(".paper-row.multi")].map(r => r.dataset.id) : []);
+  window.pmSelectedPaperIds = multiIds;
+  window.pmOpenStudy = async values => {
+    const ids = [...new Set(values.map(String))];
+    if (ids.length < 2 || ids.length > 32 || !ids.every(id => /^[1-9]\d{0,16}$/.test(id))) {
+      toast(t("请选择 2 至 32 篇论文。")); return;
+    }
+    if (await window.pmSaveBeforeQuit() === false) {
+      toast(t("有内容尚未保存，请稍后重试。")); return;
+    }
+    location.href = "/study?ids=" + ids.join(",");
+  };
+  document.querySelector("[data-study-open]")?.addEventListener("click", () => window.pmOpenStudy(multiIds()));
   const refreshList = () => library?.refresh();
   const selectRow = id => library.select(id);
 
@@ -557,6 +595,7 @@
         if (request !== panelRequest) return;
         if (saved.includes(false)) return stay(t("保存失败"));
       } while (old._pmCard?.pending || old._pmNotes?.pending);
+      workspace?.capture(old);
       old._pmCard?.dispose();
       old._pmNotes?.dispose();
     }
@@ -568,7 +607,7 @@
       const picked = samePaper && old.querySelector("[data-supplement-upload] input[type=file]");
       if (picked?.files?.length) next.querySelector("[data-supplement-upload]")?.replaceWith(picked.form);
     };
-    if (samePaper && old.querySelector(".pdf-col iframe[src]") && next.querySelector(".pdf-col")) {
+    if (samePaper && old.dataset.readerKey === next.dataset.readerKey && old.querySelector(".pdf-col iframe[src]") && next.querySelector(".pdf-col")) {
       // Keep the live PDF and conversation while updating the paper's metadata.
       old.dataset.panelVersion = next.dataset.panelVersion;
       old.querySelector(".panel-head").replaceWith(next.querySelector(".panel-head"));
@@ -581,7 +620,8 @@
       // moving the drawer to the new panel would put its conversation back at the top
       const talk = drawer && freshDrawer ? drawer.querySelector("[data-chat]") : null, at = talk?.scrollTop;
       if (drawer && freshDrawer) freshDrawer.replaceWith(drawer);
-      detail.replaceChildren(next);
+      if (workspace) workspace.swap(old, next);
+      else detail.replaceChildren(next);
       if (at) talk.scrollTop = at;
     }
     if (push) {
@@ -615,6 +655,7 @@
   function initPanel() {
     const panel = document.querySelector(".panel"); if (!panel) return;
     const id = panel.dataset.paper;
+    const savedView = workspace?.mount(panel);
     if (window.pmPanelEditors) window.pmPanelEditors(panel);
     let translationPosition = window.pmTranslationPosition?.attach(panel);
     async function loadReadingFragment(name) {
@@ -717,8 +758,12 @@
     const urlArgs = new URLSearchParams(location.search);
     const asked = urlArgs.get("id") === String(id) ? urlArgs.get("tab") : null;
     const again = shownTab.paper === id ? shownTab.tab : null;
-    const want = [asked, again].find(n => n && panel.querySelector(`.tab[data-tab="${CSS.escape(n)}"]`));
+    const want = [asked, again, savedView?.tab].find(n => n && panel.querySelector(`.tab[data-tab="${CSS.escape(n)}"]`));
     showTab(want || "card");
+    if (!asked && savedView?.side && want !== "translation") {
+      const column = panel.querySelector(".side-scroll");
+      if (column) column.scrollTop = savedView.side;
+    }
     if (asked) {
       const u = new URL(location.href);
       if (asked === "translation" && urlArgs.has("passage")) {
@@ -739,10 +784,11 @@
     const pdfBtn = panel.querySelector('[data-action="toggle-pdf"]');
     if (new URLSearchParams(location.search).get("read") === "1") {  // "continue reading": show the PDF next to the card
       pref("pm_pdf_hidden", "0");
+      if (savedView) savedView.hidden = false;
       const u = new URL(location.href); u.searchParams.delete("read"); history.replaceState(history.state, "", u);
     }
     const applyPdf = () => {
-      const hidden = pref("pm_pdf_hidden") === "1";
+      const hidden = savedView?.hidden ?? (pref("pm_pdf_hidden") === "1");
       panel.classList.toggle("pdf-hidden", hidden);
       if (pdfBtn) pdfBtn.textContent = hidden ? t("对照显示 PDF") : t("隐藏 PDF");
       // Start the PDF reader once the new panel has painted. Flicking through the list with ↑/↓
@@ -753,7 +799,15 @@
       }
     };
     applyPdf();
-    pdfBtn && pdfBtn.addEventListener("click", () => { pref("pm_pdf_hidden", pref("pm_pdf_hidden") === "1" ? "0" : "1"); applyPdf(); });
+    if (!asked && split && savedView?.stack) {
+      requestAnimationFrame(() => { if (split.isConnected) split.scrollTop = savedView.stack; });
+    }
+    pdfBtn?.addEventListener("click", () => {
+      const hide = !panel.classList.contains("pdf-hidden");
+      if (savedView) savedView.hidden = hide;
+      pref("pm_pdf_hidden", hide ? "1" : "0");
+      applyPdf();
+    });
     const listBtn = panel.querySelector('[data-action="toggle-list"]');
     if (listBtn) {
       const updateListButton = () => {
@@ -879,7 +933,10 @@
       if (!s.pending && !s.busy && polling) { clearInterval(polling); polling = null; setTimeout(startPolling, 15000); }
     } catch (e) { /* server restarting */ } finally { checkingState = false; }
   }
-  function startPolling() { if (!polling) { poll(); polling = setInterval(poll, 2500); } }
+  function startPolling() {
+    window.dispatchEvent(new Event("pm-activity"));
+    if (!polling) { poll(); polling = setInterval(poll, 2500); }
+  }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && polling) poll(); });
   if (list) startPolling();
   window.pmStartPolling = startPolling;
@@ -900,6 +957,7 @@
       const ta = document.getElementById(btn.dataset.pickFolder);
       if (!ta) return;
       ta.value = btn.hasAttribute("data-pick-replace") ? path : (ta.value.trim() ? ta.value.trim() + "\n" : "") + path;
+      if (btn.dataset.pickFolder === "pt-folder") ta.dispatchEvent(new Event("change"));
     }
   }));
 
@@ -983,6 +1041,7 @@
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }) });
     const j = await r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }));
     if (!j.ok && !j.need_ack && !j.confirm) toast(j.message || t("操作失败"));
+    if (j.ok && (j.started || j.token || url === "/api/tracking/translate")) window.dispatchEvent(new Event("pm-activity"));
     return j;
   }
   // Keep the search, import controls and navigation groups mounted during library changes.
@@ -1013,6 +1072,17 @@
   // Sidebar sections: open = the user's choice (remembered), or the section holding the current page.
   const NAV_KEY = "pm_nav_open";
   const navOpen = () => { try { return new Set(JSON.parse(localStorage.getItem(NAV_KEY) || "[]")); } catch (e) { return new Set(); } };
+  // Reveal the new entry once, then let the existing group preference handle subsequent visits.
+  if (document.querySelector('[data-nav-group="ai"] a[href="/workbench"]')) {
+    try {
+      if (!localStorage.getItem("pm_nav_workbench_seen")) {
+        const groups = navOpen();
+        groups.add("ai");
+        localStorage.setItem(NAV_KEY, JSON.stringify([...groups]));
+        localStorage.setItem("pm_nav_workbench_seen", "1");
+      }
+    } catch { /* private browsing */ }
+  }
   document.addEventListener("toggle", e => {
     const d = e.target; if (!d.matches || !d.matches("details[data-nav-group]") || d._pmSetting) return;
     const o = navOpen(); if (d.open) o.add(d.dataset.navGroup); else o.delete(d.dataset.navGroup);
@@ -1405,17 +1475,33 @@
 
   // export references
   async function exportRefs(fmt, query, extension = fmt) {
-    const url = `/export.${fmt}?${query}`;
-    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_text) {
-      const response = await fetch(url);
-      if (!response.ok) { toast(t("导出失败，请检查模板是否仍已启用")); return; }
-      const path = await window.pywebview.api.save_text(`papermap.${extension}`, await response.text());
-      if (path) toast(t("已保存到 ") + path);
-    } else { location.href = url; }
+    const bulk = Array.isArray(query);
+    const url = "/export." + fmt + (bulk ? "" : "?" + query);
+    const save = window.pywebview?.api?.save_text;
+    if (!save && !bulk) { location.href = url; return; }
+    try {
+      const response = await fetch(url, bulk ? {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({csrf, ids:query.map(Number)})
+      } : {});
+      if (!response.ok) throw Error();
+      const name = "papermap." + extension;
+      if (save) {
+        const path = await window.pywebview.api.save_text(name, await response.text());
+        if (path) toast(t("已保存到 ") + path);
+      } else {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      }
+    } catch { toast(t("导出失败，请检查模板是否仍已启用")); }
   }
   function exportMenu(x, y, ids) {
     const cur = list ? list.dataset.c || "" : "";
-    const scopeQ = ids.length ? `ids=${ids.join(",")}` : (cur ? "c=" + encodeURIComponent(cur) : "");
+    const scopeQ = ids.length > 200 && library?.selection ? ids :
+      ids.length ? `ids=${ids.join(",")}` : (cur ? "c=" + encodeURIComponent(cur) : "");
     const what = ids.length ? `${t("所选")} ${ids.length} ${t("篇")}` : (cur ? t("当前分组") : t("全部论文"));
     const templates = JSON.parse(document.getElementById("plugin_exports")?.textContent || "[]");
     showMenu(x, y, [{ label: `${t("导出")}${what}` },
@@ -1427,7 +1513,7 @@
   document.addEventListener("click", e => {
     const b = e.target.closest("#export_btn"); if (!b) return;
     const r = b.getBoundingClientRect();
-    exportMenu(r.left, r.bottom + 4, list ? [...list.querySelectorAll(".paper-row.multi")].map(x => x.dataset.id) : []);
+    exportMenu(r.left, r.bottom + 4, multiIds());
   });
 
   async function newGroup(parentId = null, paperIds = []) {
@@ -1439,7 +1525,7 @@
   const groupList = () => [...document.querySelectorAll(".coll[data-cid]")].filter(a => /^\d+$/.test(a.dataset.cid))
     .map(a => ({ id: a.dataset.cid, name: a.querySelector(".name").textContent, depth: +getComputedStyle(a).getPropertyValue("--d") || 0 }));
   function selectedPaperIds(row) {
-    const multi = list ? [...list.querySelectorAll(".paper-row.multi")].map(r => r.dataset.id) : [];
+    const multi = multiIds();
     return row && multi.includes(row.dataset.id) ? multi : row ? [row.dataset.id] : multi;
   }
 
@@ -1578,7 +1664,10 @@
     const row = e.target.closest(".paper-row");
     if (row && list) {
       e.preventDefault();
-      if (!row.classList.contains("multi")) list.querySelectorAll(".multi").forEach(r => r.classList.remove("multi"));
+      if (!row.classList.contains("multi")) {
+        if (library?.clearSelection) library.clearSelection();
+        else list.querySelectorAll(".multi").forEach(r => r.classList.remove("multi"));
+      }
       const ids = selectedPaperIds(row), cur = list.dataset.c;
       const groups = groupList();
       const items = [{ label: ids.length > 1 ? `${t("已选")} ${ids.length} ${t("篇 · 加入分组")}` : t("加入分组") }];
@@ -1591,6 +1680,7 @@
       items.push({ text: t("用这些论文写一段…"), run: () => { location.href = "/write?ids=" + ids.join(","); } });
       if (ids.length === 1) items.push({ text: t("编辑信息…"), run: () => window.pmEditMeta(ids[0]) });
       items.push({ text: ids.length > 1 ? `${t("删除所选")} ${ids.length} ${t("篇…")}` : t("删除这篇论文…"), danger: true, run: () => window.pmDeletePapers(ids) });
+      if (ids.length > 1 && workspace) items.push({ text:t("多篇阅读"), run:() => window.pmOpenStudy(ids) });
       if (ids.length > 1) items.push({ text: `${t("对比所选")} ${ids.length} ${t("篇论文")}`, run: () => { location.href = "/compare?ids=" + ids.join(","); } });
       const tags = JSON.parse(document.getElementById("purpose_tags")?.textContent || "[]");
       if (tags.length) {

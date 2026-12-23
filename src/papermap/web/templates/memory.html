@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ _("科研记忆") }} · Taionis Papers{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/research-memory.css?v={{ static_v }}">{% endblock %}
+{% block content_class %}mem-content{% endblock %}
+{% block content %}
+<div id="memory" class="mem-root">
+  <header class="mem-bar">
+    <h1>{{ _("科研记忆") }}</h1>
+    <button type="button" class="ghost-btn small" data-pop-memory title="{{ _('在独立窗口打开科研记忆') }} (⌘4)" aria-label="{{ _('在独立窗口打开科研记忆') }}">↗</button>
+    <select id="mem-project" aria-label="{{ _('研究项目') }}">
+      <option value="0" {{ 'selected' if not project_id }}>{{ _("个人空间") }}</option>
+      {% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if p.id == project_id }}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <input id="mem-query" type="search" maxlength="160" autocomplete="off" placeholder="{{ _('搜索记忆和摘录…') }}" aria-label="{{ _('搜索记忆和摘录…') }}">
+    <button class="ghost-btn" id="mem-add">＋ {{ _("新记忆") }}</button>
+    <button id="mem-share">{{ _("本轮提问") }} <span id="mem-count"></span></button>
+  </header>
+  <div class="mem-bar mem-filters">
+    <nav id="mem-layers" aria-label="{{ _('记忆层级') }}"></nav>
+    <span class="grow"></span>
+    <button id="mem-project-add" class="ghost-btn">{{ _("从论文建项目") }}</button>
+    <button id="mem-clip" class="ghost-btn">{{ _("提炼论文对话") }}</button>
+    <select id="mem-topic" aria-label="{{ _('研究问题') }}"></select>
+    <button id="mem-archive" class="ghost-btn" aria-pressed="false">{{ _("归档") }}</button>
+  </div>
+  <div id="mem-status" role="status" hidden></div>
+  <div class="mem-grid">
+    <section class="mem-sky">
+      <div class="mem-bar mem-views">
+        <h2 id="mem-heading">{{ _("课题脉络") }}</h2><span id="mem-total"></span>
+        <span class="grow"></span>
+        <div><button data-view="sky" aria-pressed="true">{{ _("星图") }}</button><button data-view="list" aria-pressed="false">{{ _("列表") }}</button></div>
+      </div>
+      <div id="mem-board"></div>
+      <div class="mem-bar mem-legend">
+        <div id="mem-legend"></div>
+        <span class="grow"></span>
+        <button id="mem-prev" aria-label="{{ _('上一页') }}">‹</button>
+        <span id="mem-page"></span>
+        <button id="mem-next" aria-label="{{ _('下一页') }}">›</button>
+      </div>
+    </section>
+    <aside class="card mem-focus" id="mem-detail" aria-live="polite"></aside>
+  </div>
+  <footer class="mem-bar muted small">
+    <span>{{ _("记忆保存在本机。只有你为本轮勾选的内容才会交给写作助手。") }}</span>
+    <span class="grow"></span><a id="mem-project-link" href="/projects">{{ _("研究项目") }} ↗</a>
+    <a href="/evidence">{{ _("证据笔记") }} ↗</a>
+  </footer>
+  <dialog id="mem-dialog" class="ev-dialog" aria-labelledby="mem-title">
+    <form id="mem-form">
+      <header class="mem-bar"><h2 id="mem-title"></h2><span class="grow"></span>
+        <button id="mem-close" type="button" class="ghost-btn">{{ _("取消") }}</button></header>
+      <div id="mem-fields"></div>
+      <p class="err-text" id="mem-error" role="alert"></p>
+      <div class="mem-bar"><span class="grow"></span><button id="mem-submit" type="submit">{{ _("保存") }}</button></div>
+    </form>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/research-review.js?v={{ static_v }}"></script><script src="/static/research-memory.js?v={{ static_v }}"></script>{% endblock %}

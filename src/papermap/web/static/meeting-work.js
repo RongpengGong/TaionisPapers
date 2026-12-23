@@ -21,21 +21,7 @@
     const rid=btn.dataset.room || current, action=btn.dataset.work;
     const data={csrf:document.body.dataset.csrf};
     if(action==='delete'){
-      const r=await fetch('/api/meetings/'+rid+'/children'); if(!r.ok) return;
-      const dialog=document.createElement('dialog'), title=document.createElement('h3');
-      dialog.className='meeting-delete-dialog';
-      const actions=document.createElement('div');
-      actions.className='meeting-delete-actions';
-      title.textContent=window.t('将会议移入最近删除？');
-      dialog.setAttribute('aria-label',title.textContent);
-      dialog.append(title,actions);
-      const options=(await r.json()).children ? [['keep','保留子会议为独立会议'],['tree','一起删除子会议']] : [['tree','停止并删除']];
-      for(const [key,label] of [...options,['cancel','取消']]){
-        const b=document.createElement('button');b.type='button';b.textContent=window.t(label);b.onclick=()=>dialog.close(key);actions.append(b);
-      }
-      const choice=new Promise(resolve=>dialog.onclose=()=>resolve(dialog.returnValue));
-      document.body.append(dialog);dialog.showModal();
-      const value=await choice;dialog.remove();
+      const value=await window.pmMeetingDeleteChoice(rid);
       if(!['keep','tree'].includes(value))return;data.keep=value==='keep';
     }
     if(action==='policy') for(const input of box.querySelectorAll('[data-limit]')) data[input.dataset.limit]=Number(input.value);

@@ -43,6 +43,10 @@ REUSED = re.compile(r"\b(obtained from|downloaded from|retrieved from|publicly a
 ROLE_LABELS = {"generated": "本研究产生", "reused": "引用的公开数据", "": "未注明"}
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS resource_revisions (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS data_resources (
     id INTEGER PRIMARY KEY,
     paper_id INTEGER NOT NULL REFERENCES papers(id),
@@ -55,9 +59,7 @@ CREATE TABLE IF NOT EXISTS data_resources (
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        registry.conn.commit()
+    registry.ensure_schema(SCHEMA)
 
 
 def _sentence(text: str, start: int, end: int) -> str:
@@ -106,16 +108,22 @@ def extract_pdf(pdf: Path) -> list[dict]:
         return extract_text([p.get_text() for p in doc])
 
 
-def store(registry: Registry, paper_id: int, items: list[dict]) -> int:
+def store(registry: Registry, paper_id: int, items: list[dict], *, revision: str | None = None) -> int:
     ensure_schema(registry)
-    with registry._lock:  # noqa: SLF001
-        registry.conn.execute("DELETE FROM data_resources WHERE paper_id=?", (paper_id,))
-        registry.conn.executemany(
+    with registry.transaction() as db:
+        if not db.execute("SELECT id FROM papers WHERE id=? AND status!='ignored'", (paper_id,)).fetchone():
+            return 0
+        db.execute("DELETE FROM data_resources WHERE paper_id=?", (paper_id,))
+        db.executemany(
             "INSERT OR IGNORE INTO data_resources(paper_id, kind, label, accession, url, role, page, context, created_at) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             [(paper_id, i["kind"], i["label"], i["accession"], i["url"], i["role"], i["page"], i["context"], now_iso())
              for i in items])
-        registry.conn.commit()
+        if revision is not None:
+            db.execute("INSERT OR REPLACE INTO resource_revisions(paper_id,revision) VALUES (?,?)",
+                       (paper_id, revision))
+        else:
+            db.execute("DELETE FROM resource_revisions WHERE paper_id=?", (paper_id,))
     return len(items)
 
 

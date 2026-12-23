@@ -2,11 +2,12 @@
 {%- set path = request.url.path -%}
 {%- set nav = [('/', 'papers', _('论文')), ('/tracking', 'tracking', _('新文献')), ('/review', 'review', _('待审核')), ('/projects', 'projects', _('研究项目'))] -%}
 {#- Everything else in collapsible sections; a section opens by itself when the current page is in it. -#}
+{%- set ai_links = [] if request.state.remote else [('/workbench', 'workbench', _('工作台'))] -%}
 {%- set nav_groups = [
   ('read', _('阅读与笔记'), [('/digest', 'digest', _('回顾')), ('/notes', 'jots', _('随笔')), ('/evidence', 'evidence', _('证据笔记')), ('/qa', 'qa', _('问答')), ('/clips', 'clips', _('收藏簿'))]),
   ('know', _('知识库'), [('/map', 'map', _('知识地图')), ('/fields', 'fields', _('学科')), ('/handbooks', 'handbooks', _('手册')), ('/concepts', 'concepts', _('工具')), ('/figures', 'figures', _('图片库')), ('/reading-marks', 'notes', _('阅读标记')), ('/resources', 'resources', _('数据资源')), ('/citations', 'citations', _('引用'))]),
   ('write', _('写作'), [('/write', 'write', _('写作')), ('/citecheck', 'citecheck', _('引用核对'))]),
-  ('ai', _('AI 助手'), [('/meetings', 'squads', _('会议室'))]),
+  ('ai', _('AI 助手'), ai_links + [('/meetings', 'squads', _('会议室'))]),
 ] -%}
 {#- Skills, taxonomy, activity log and status checks live under Settings; costs open from the month line below. -#}
 {%- set nav2 = [('/guide', 'guide', _('使用指南')), ('/feedback', 'feedback', _('反馈问题'))] -%}
@@ -15,8 +16,11 @@
 <html lang="{{ html_lang() }}" data-palette="{{ theme.palette }}" data-appearance="{{ theme.mode }}" data-glass="{{ theme.glass }}" {% if theme.bg %}data-bg style="--bg-image:url('/theme/background?v={{ theme.bg_v }}');--bg-veil:{{ theme.bg_veil }}%"{% endif %} {% if request.app.state.native_glass %}data-native-glass{% if not request.state.remote and request.app.state.reduce_glass() %} data-reduce-glass{% endif %}{% endif %}><head><meta charset="utf-8"><script>window.PM_LANG="{{ ui_lang() }}";window.t=function(s){var m=window.PM_T;return (m&&s&&m[s])||s;};</script>{% if ui_lang() != 'zh-CN' %}<script src="/i18n/{{ ui_lang() }}.js?v={{ static_v }}"></script>{% endif %}<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}Taionis Papers{% endblock %}</title>
+{% set show_activity = request is defined and not request.state.remote and not request.url.path.startswith('/reader') and path != '/workbench' and not request.query_params.get("win") %}
+{% if show_activity %}<link rel="stylesheet" href="/static/activity.css?v={{ static_v }}">{% endif %}
 {% if not request.state.remote %}<script>
 try {
+  if (window.pmDesktop?.engine === "tauri") document.documentElement.dataset.shell = "tauri";
   if (window.pmHasSidebarButton && localStorage.getItem("pm.desktop.sidebar.collapsed") === "true") {
     document.documentElement.setAttribute("data-sidebar-collapsed", "");
   }
@@ -29,7 +33,7 @@ try {
   }
 } catch {}
 </script>{% endif %}
-<link rel="icon" href="/static/icon.png?v={{ static_v }}"><link rel="stylesheet" href="/static/style.css?v={{ static_v }}"><link rel="stylesheet" href="/static/themes.css?v={{ static_v }}">{% block head %}{% endblock %}{% if not request.state.remote %}<link rel="stylesheet" href="/static/desktop.css?v={{ static_v }}">{% else %}<link rel="stylesheet" href="/static/paired-touch.css?v={{ static_v }}"><script src="/static/paired-theme.js?v={{ static_v }}"></script>{% endif %}</head>
+<link rel="icon" href="/static/icon.png?v={{ static_v }}"><link rel="stylesheet" href="/static/style.css?v={{ static_v }}"><link rel="stylesheet" href="/static/themes.css?v={{ static_v }}">{% block head %}{% endblock %}{% if not request.state.remote %}<link rel="stylesheet" href="/static/desktop.css?v={{ static_v }}"><link rel="stylesheet" href="/static/workspace.css?v={{ static_v }}">{% else %}<link rel="stylesheet" href="/static/paired-touch.css?v={{ static_v }}"><script src="/static/paired-theme.js?v={{ static_v }}"></script>{% endif %}</head>
 <body class="app{{ ' remote-touch' if request.state.remote }}" data-csrf="{{ csrf }}">
 <a class="skip-link" href="#main_content">{{ _("跳到内容") }}</a>
 {% if settings_groups is defined %}
@@ -56,7 +60,7 @@ try {
   <input type="file" id="import_input" accept="application/pdf,.pdf" multiple hidden>
   {%- set cur_c = request.query_params.get('c', '') -%}
   {% if not request.state.remote %}
-  {% set nav_groups = [('research', _('文献与研究'), nav[1:])] + nav_groups %}
+  {% set nav_groups = [('research', _('文献与研究'), nav[1:] + [('/memory', 'map', _('科研记忆'))])] + nav_groups %}
   {% set nav = nav[:1] %}
   {% endif %}
   <nav class="nav" aria-label="{{ _("文献与研究") }}">
@@ -96,14 +100,17 @@ try {
 {% endif %}
 {% if not request.state.remote %}<div class="desk-divider" data-resize-pane="sidebar" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="main_content" aria-label="{{ _('调整侧栏宽度') }}"></div>{% endif %}
 <main id="main_content" class="content {% block content_class %}{% endblock %}" tabindex="-1">
+{% if path != '/workbench' %}
 {% if settings_groups is not defined and not key_set %}<div class="notice">{% if account_provider in sign_in_providers %}{{ _("模型订阅尚未连接：请到") }} <a href="/settings">{{ _("设置") }}</a> {{ _("完成官方登录并检查连接，新论文会先识别和登记。") }}{% else %}{{ _("尚未设置模型 API Key：新论文会被识别和登记，但卡片要等你在") }} <a href="/settings">{{ _("设置") }}</a> {{ _("里填入 Key 后才会生成。") }}{% endif %}</div>{% endif %}
 {% if settings_groups is not defined and budget_ratio >= 1 %}<div class="notice">{{ _("本月 LLM 预算已用完，新论文的处理已暂停。到") }} <a href="/settings?section=processing">{{ _("论文处理") }}</a> {{ _("提高预算后会自动继续。") }}</div>
 {% elif settings_groups is not defined and budget_ratio >= 0.8 %}<div class="notice">{{ _("本月 LLM 预算已用掉") }} {{ "%.0f"|format(100 * budget_ratio) }}%。</div>{% endif %}
+{% endif %}
 {% block content %}{% endblock %}
 </main>
+{% if show_activity %}{% include "_activity.html" %}{% endif %}
 {% from "_chat_box.html" import chat_inner %}
 {% set _path = request.url.path if request is defined else '' %}
-{% if settings_groups is not defined and _path not in ('/', '') and not _path.startswith('/reader') and not _path.startswith('/settings') %}
+{% if settings_groups is not defined and _path not in ('/', '', '/study', '/workbench') and not _path.startswith('/reader') and not _path.startswith('/settings') %}
 <button type="button" class="ai-fab" id="ai_fab" title="{{ _("和模型讨论这个页面的内容") }}"><span aria-hidden="true">✦</span>{{ _("问 AI") }}</button>
 <aside class="ai-drawer" id="ai_drawer" hidden aria-label="{{ _("问 AI") }}">
   <div class="ai-drawer-head"><strong>✦ {{ _("问 AI") }}</strong><span class="muted small" id="ai_drawer_sub">{{ _("讨论当前页面") }}</span><span class="grow"></span>
@@ -198,6 +205,7 @@ try {
 <script src="/static/notestream.js?v={{ static_v }}"></script>
 {% if not request.state.remote %}<script src="/static/desktop-layout.js?v={{ static_v }}" defer></script>{% endif %}
 <script src="/static/app.js?v={{ static_v }}"></script>
+{% if show_activity %}<script defer src="/static/activity.js?v={{ static_v }}"></script>{% endif %}
 <script src="/static/updates.js?v={{ static_v }}"></script>
 <script src="/static/gaps.js?v={{ static_v }}"></script>
 <script src="/static/paneledit.js?v={{ static_v }}"></script>
@@ -206,29 +214,34 @@ try {
 <script src="/static/aifig.js?v={{ static_v }}"></script>
 <script src="/static/assistant.js?v={{ static_v }}"></script>
 <script src="/static/keep-evidence.js?v={{ static_v }}"></script>
+<script src="/static/excluded-models.js?v={{ static_v }}"></script>
 <script src="/static/meeting-cards.js?v={{ static_v }}"></script>
 <script src="/static/paper-group.js?v={{ static_v }}"></script>
 <script src="/static/chat.js?v={{ static_v }}"></script>
 <script src="/static/selection.js?v={{ static_v }}"></script>
+{% if not request.state.remote %}<script src="/static/desktop-actions.js?v={{ static_v }}"></script>{% endif %}
 <script src="/static/jump.js?v={{ static_v }}"></script>
-{% if settings_groups is not defined %}<template id="welcome_tpl"><div class="welcome" role="dialog" aria-labelledby="welcome_h"><div class="welcome-box">
-  <h2 id="welcome_h">✦ {{ _("Taionis Papers 新增了这些") }}</h2>
+{% if settings_groups is not defined and not request.state.remote %}<template id="welcome_tpl"><div class="welcome" role="dialog" aria-labelledby="welcome_h"><div class="welcome-box">
+  <h2 id="welcome_h">Taionis Papers 1.0</h2>
   <ul>
     <li><b>⌘K</b> {{ _("随时跳到任意页面、论文、学科") }}</li>
-    <li><b>{{ _("右键") }}</b> {{ _("选中文字后收藏到收藏簿；在卡片里直接高亮、改颜色") }}</li>
-    <li><b>{{ _("问 AI") }}</b> {{ _("每个页面右边都能和模型讨论；PDF 里选中一段也能问") }}</li>
+    <li><b>⌘⇧P</b> {{ _("搜索阅读、写作与备份等快捷操作") }}</li>
+    <li><b>{{ _("科研记忆") }}</b> {{ _("按项目整理原文和判断，选中后才会带入提问") }}</li>
+    <li><b>{{ _("科研情报") }}</b> {{ _("查看订阅趋势和新出现的证据") }}</li>
     <li><b>{{ _("写作 · 引用核对") }}</b> {{ _("用库里的证据写段落，逐句检查稿件引用") }}</li>
-    <li><b>{{ _("今天读什么") }}</b> {{ _("论文列表顶部汇总最值得读的几篇") }}</li>
+    <li><b>{{ _("完整备份与迁移") }}</b> {{ _("把文献、笔记和附件打包到加密文件") }}</li>
   </ul>
-  {% if all_n is defined and all_n < 5 %}<p class="small muted welcome-demo">{{ _("文献库还是空的？可以先导入 6 篇开放获取的示例论文看看效果（会用你配置的模型生成卡片）。") }} <button type="button" class="ghost-btn" data-demo-import>{{ _("导入示例论文") }}</button></p>{% endif %}
+  {% if all_n is defined and all_n == 0 %}<p class="small muted welcome-demo">{{ _("文献库还是空的？可以先导入 6 篇开放获取的示例论文看看效果（会用你配置的模型生成卡片）。") }} <button type="button" class="ghost-btn" data-demo-import>{{ _("导入示例论文") }}</button></p>{% endif %}
   <div class="welcome-foot"><a class="ghost-btn" href="/guide">{{ _("看使用指南") }}</a><span class="grow"></span><button type="button" data-welcome-ok>{{ _("知道了") }}</button></div>
 </div></div></template>
-<script>(function(){try{var k="pm_welcome_v2";if(localStorage.getItem(k))return;var tpl=document.getElementById("welcome_tpl");if(!tpl)return;var n=tpl.content.firstElementChild.cloneNode(true);document.body.appendChild(n);var done=function(){localStorage.setItem(k,"1");n.remove();};n.addEventListener("click",function(e){if(e.target===n||e.target.closest("[data-welcome-ok]")||e.target.closest("a"))done();});}catch(e){}})();</script>{% endif %}
+<script src="/static/welcome.js?v={{ static_v }}"></script>{% endif %}
 <script>document.addEventListener("click",function(e){
   var a=e.target.closest&&e.target.closest("a[href^='/']"),api=window.pywebview&&window.pywebview.api;
   if(!a||!api||e.metaKey||e.defaultPrevented)return;
   var to=a.getAttribute("href"),meet=/^\/meetings(?:[\/?#]|$)/.test(to),own=document.body.classList.contains("mr-standalone"),squad=/^\/squads?(?:[\/?#]|$)/.test(to);
-  if(to==="/workbench"&&api.open_workbench){e.preventDefault();api.open_workbench("/workbench?win=1");}
+  if(/^\/workbench(?:[?#]|$)/.test(to)&&api.open_workbench){
+    e.preventDefault();var url=new URL(to,location.origin);url.searchParams.set("win","1");api.open_workbench(url.pathname+url.search+url.hash);
+  }
   else if(own&&!meet&&!squad&&api.open_main){e.preventDefault();api.open_main(to);}  // the chat window keeps the chat
   else if(!own&&meet&&api.open_meetings){e.preventDefault();var p=to.split("#");api.open_meetings(p[0]+(p[0].includes("?")?"&":"?")+"win=1"+(p[1]?"#"+p[1]:""));}
 });</script>

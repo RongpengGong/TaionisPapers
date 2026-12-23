@@ -74,7 +74,7 @@ def test_looking_for_free_copies_again(config, registry, pdfs, monkeypatch):
     assert [r["id"] for r in groups["free"]] == [none] and {r["id"] for r in groups["other"]} == {mine, wrong}
     html = c.get("/awaiting").text
     assert all(f'data-paper="{i}"' in html for i in (mine, wrong, none))
-    assert 'href="/workbench"' not in html and c.get("/workbench").status_code == 200  # hidden, still there
+    assert 'href="/workbench"' in html and c.get("/workbench").status_code == 200  # independent entry
     assert 'class="coll coll-awaiting active" href="/awaiting"' in html and 'href="/awaiting"' in c.get("/").text
 
     monkeypatch.setattr(missing_pdfs, "_pubmed_urls", lambda p, rows: {"11": ["pmc:PMC1"]})

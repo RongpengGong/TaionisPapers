@@ -7,23 +7,41 @@
   });
   const desktop = matchMedia('(min-width:651px)');
   const navigation = document.querySelector('body.app > .sidebar');
-  if (window.pmHasSidebarButton && navigation) {
+  if (navigation && !document.body.classList.contains('remote-touch')) {
     const root = document.documentElement;
-    const key = 'pm.desktop.sidebar.collapsed';
+    const study = root.classList.contains('study-workspace');
+    const key = study ? 'pm.study.sidebar.collapsed' : 'pm.desktop.sidebar.collapsed';
+    const opener = document.createElement('button');
+    opener.type = 'button';
+    opener.className = 'sidebar-restore';
+    opener.dataset.sidebarSwitch = '';
+    opener.textContent = '›';
+    document.body.append(opener);
+    const switches = document.querySelectorAll('[data-sidebar-switch]');
     try {
-      root.toggleAttribute('data-sidebar-collapsed', localStorage.getItem(key) === 'true');
+      root.toggleAttribute('data-sidebar-collapsed', study ? localStorage.getItem(key) !== 'false' : localStorage.getItem(key) === 'true');
     } catch {}
     const label = () => window.t(root.hasAttribute('data-sidebar-collapsed') ? '展开左侧栏' : '收起左侧栏');
+    function sync() {
+      for (const button of switches) {
+        button.title = label();
+        button.setAttribute('aria-label', button.title);
+        button.setAttribute('aria-expanded', String(!root.hasAttribute('data-sidebar-collapsed')));
+      }
+    }
     window.pmDesktopSidebar = {
       label,
       toggle() {
         const hadFocus = navigation.contains(document.activeElement);
         const collapsed = root.toggleAttribute('data-sidebar-collapsed');
+        sync();
         if (collapsed && hadFocus) document.getElementById('main_content')?.focus({preventScroll:true});
         try { localStorage.setItem(key, String(collapsed)); } catch {}
         return label();
       }
     };
+    for (const button of switches) button.addEventListener('click', () => window.pmDesktopSidebar.toggle());
+    sync();
   }
   // The AI panels (page "问 AI" and a paper's chat) can be widened from their left edge. The paper
   // chat is rebuilt with each paper, so the grip is added when a drawer appears and dragging is delegated.

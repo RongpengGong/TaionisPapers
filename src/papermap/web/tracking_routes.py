@@ -5,13 +5,17 @@ import secrets
 import threading
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
-from .. import chat, i18n, screening, tracking, trial, tracking_translate
+from .. import chat, i18n, screening, signals, source_health, tracking, tracking_recovery, tracking_translate, trial
 
 
 def mount_tracking(app, config, registry, pipeline, render, csrf_token):
     tracking.ensure_schema(registry)
+    queued = threading.Lock()
+
+    def running():
+        return queued.locked() or tracking._run_lock.locked()
 
     def msg(exc: Exception) -> str:
         return i18n.translate(i18n.config_language(config), str(exc))
@@ -21,11 +25,34 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         if not isinstance(csrf, str) or not secrets.compare_digest(csrf.encode(), csrf_token.encode()):
             raise HTTPException(403, "请刷新页面后重试。")
 
+    @app.get("/tracking/brief", response_class=HTMLResponse)
+    def brief(request: Request, project: int = 0, days: int = 7, clock: str = "found", watch: int = 0,
+              read: bool = False):
+        try:
+            view = signals.brief(registry, pid=project, days=days, clock=clock, watch=watch, include_read=read)
+        except ValueError as exc:
+            raise HTTPException(400, msg(exc)) from exc
+        return render(request, "signals.html", s=view, intervals=signals.INTERVALS,
+                      **tracking_translate.for_page(pipeline, view["candidates"]),
+                      projects=registry.query("SELECT id,name FROM research_projects WHERE status='active' ORDER BY name"))
+
+    @app.post("/api/tracking/brief")
+    def brief_mark(body: dict):
+        check(body)
+        try:
+            signals.mark(registry, body.get("project"), body.get("token"), body.get("seen"))
+            return {"ok": True}
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "message": msg(exc)}, status_code=400)
+
     @app.get("/tracking", response_class=HTMLResponse)
     def tracking_page(request: Request, status: str = "new", lens: int = 0, min: float = 0,  # noqa: A002
-                      offset: int = 0, candidate: int = 0, all: int = 0):  # noqa: A002
+                      offset: int = 0, candidate: int = 0, all: int = 0, origin: str = "",  # noqa: A002
+                      focus: int = 0, read: bool = False):
         if status not in tracking.STATUSES:
             status = "new"
+        if origin not in ("europepmc", "pmid") or candidate:
+            origin = ""
         try:
             tracking.sync_watches(registry, pipeline.taxonomy())
         except Exception:  # noqa: BLE001 - a broken taxonomy must not hide the page
@@ -48,33 +75,49 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
                 lens, min, all = 0, 0, 1  # its position counts every candidate
         all_lenses = screening.lenses(registry, config)
         cur = next((x for x in all_lenses if x["id"] == lens), None)
-        min_score = float(min) if cur and min > 0 else None
-        items = tracking.candidates(registry, status, limit=page_size + 1, lens=cur,
-                                    min_score=min_score, offset=offset, fold=not all)
-        has_next = len(items) > page_size
-        items = items[:page_size]
-        if cur:
-            ai = screening.scores(registry, cur, [c["id"] for c in items])
-            for c in items:
-                c["ai"] = ai.get(c["id"])
-        counts = tracking.counts(registry)
-        folded = tracking.folded_count(registry)
+        screen = screening.settings(config)
+        can_focus = not request.state.remote and any(not v["broken"] for v in all_lenses)
+        # The sidebar can include the last lens. Preserve explicit filters,
+        # status tabs, source links and jumps from a digest or a bookmark.
+        automatic = screen["enabled"] and set(request.query_params) <= {"lens"} and (
+            not lens or cur is not None and not cur["broken"])
+        focused = can_focus and not candidate and status == "new" and (focus == 1 or automatic)
+        if focused:
+            min_score = 8 if min == 8 else screening.SHORTLIST_MIN
+            views = [cur] if cur else ([] if lens else all_lenses)
+            items, has_next = screening.shortlist(registry, views, minimum=min_score, origin=origin,
+                                                  offset=offset, include_read=read)
+            page_size = screening.SHORTLIST_SIZE
+        else:
+            min_score = float(min) if cur and min > 0 else None
+            items = tracking.candidates(registry, status, limit=page_size + 1, lens=cur,
+                                        min_score=min_score, offset=offset, fold=not all, origin=origin)
+            has_next = len(items) > page_size
+            items = items[:page_size]
+            if cur:
+                ai = screening.scores(registry, cur, [c["id"] for c in items])
+                for c in items:
+                    c["ai"] = ai.get(c["id"])
+        counts = tracking.counts(registry, origin=origin)
+        folded = tracking.folded_count(registry, origin=origin)
         if not all and folded:
             counts["new"] = counts.get("new", 0) - folded
-        screen = screening.settings(config)
-        tr_lang = tracking_translate.target(config) if tracking_translate.enabled(config) else None
-        if tr_lang and any(c["status"] in tracking_translate.ACTIVE and not c["title_tr"] for c in items):
-            tracking_translate.start(pipeline)
+        digest = tracking.digest_for_page(registry)
+        if digest:
+            tracking_translate.for_page(pipeline, digest["items"], schedule=False)
         return render(request, "tracking.html", status=status, items=items, item_ids={c["id"] for c in items},
+                      focused=focused, can_focus=can_focus, include_read=read and focused,
                       offset=offset, page_size=page_size, has_next=has_next,
-                      tr_lang=tr_lang, tr_running=tracking_translate.running(),
+                      **tracking_translate.for_page(pipeline, items, schedule=not origin),
                       trial_settings=trial.settings(config),
                       counts=counts, folded=folded, show_all=bool(all), statuses=tracking.STATUSES, watches=tracking.watches(registry),
                       sources=tracking.source_status(registry), kinds=tracking.KINDS,
-                      running=tracking._run_lock.locked(),  # noqa: SLF001
+                      running=running(), origin=origin,
+                      recovery=None if request.state.remote else tracking_recovery.coverage(registry),
+                      proxy_configured=not request.state.remote and source_health.proxy_configured(),
                       settings=tracking.settings(config), last_run=tracking._state(registry, "last_run"),  # noqa: SLF001
                       has_key=bool((config.raw.get("metadata") or {}).get("openalex_api_key")),
-                      digest=tracking.digest_for_page(registry),
+                      digest=digest,
                       lenses=all_lenses, lens=cur, min_score=min_score or 0, screen=screen,
                       lens_status=screening.status(cur["id"]) if cur else {},
                       projects=_projects(),
@@ -168,17 +211,67 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
     def tracking_lens_status(lid: int):
         return screening.status(lid)
 
-    @app.post("/api/tracking/run")
-    def tracking_run(body: dict):
+    def check_desktop(request, body):
         check(body)
-        if tracking._run_lock.locked():  # noqa: SLF001
+        if request.state.remote:
+            raise HTTPException(403)
+
+    @app.post("/api/tracking/connection")
+    def test_connection(request: Request, body: dict):
+        check_desktop(request, body)
+        name = body.get("source")
+        if name not in source_health.SOURCES or set(body) != {"source", "csrf"}:
+            raise HTTPException(400)
+        result = source_health.probe(name)
+        if not result["ok"] and result["reason"] != "busy":
+            result["label"] = i18n.translate(i18n.config_language(config), tracking._failure_label(result["reason"]))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/tracking/recovery")
+    def get_recovery(request: Request):
+        if request.state.remote:
+            raise HTTPException(403)
+        return tracking_recovery.coverage(registry)
+
+    @app.post("/api/tracking/recovery")
+    def set_recovery(request: Request, body: dict):
+        check_desktop(request, body)
+        if type(body.get("enabled")) is not bool:
+            raise HTTPException(400)
+        tracking_recovery.set_automatic(registry, body["enabled"])
+        return {"ok": True, **tracking_recovery.coverage(registry)}
+
+    @app.post("/api/tracking/run")
+    def tracking_run(request: Request, body: dict):
+        check(body)
+        source = body.get("retry_source", "")
+        if not isinstance(source, str) or (source and source not in tracking.SOURCE_NAMES):
+            raise HTTPException(400)
+        if source and request.state.remote:
+            raise HTTPException(403)
+        if tracking._run_lock.locked() or not queued.acquire(blocking=False):
             return {"ok": False, "message": "正在检查中，请稍候"}
-        threading.Thread(target=lambda: tracking.run(pipeline, force=bool(body.get("force"))), daemon=True).start()
+
+        def run():
+            try:
+                tracking.run(pipeline, force=bool(body.get("force")), retry_source=source)
+            finally:
+                queued.release()
+
+        try:
+            started = registry.start_worker(run, "tracking-run")
+        except Exception:
+            queued.release()
+            raise
+        if not started:
+            queued.release()
+            raise HTTPException(503)
         return {"ok": True}
 
     @app.get("/api/tracking/status")
-    def tracking_status():
-        return {"running": tracking._run_lock.locked(), "badge": tracking.badge(registry),  # noqa: SLF001
+    def tracking_status(request: Request):
+        return {"running": running(), "badge": tracking.badge(registry),
+                "progress": None if request.state.remote else tracking_recovery.progress(registry),
                 "last_run": tracking._state(registry, "last_run")}  # noqa: SLF001
 
     @app.post("/api/tracking/candidates/{cid}")
@@ -200,14 +293,21 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
 
     @app.get("/api/tracking/translations")
     def tracking_translations(ids: str = ""):
-        wanted = [int(x) for x in ids.split(",") if x.strip().isdigit()][:300]
-        items = tracking_translate.results(registry, wanted)
-        return {"running": tracking_translate.running(), "items": {str(k): v for k, v in items.items()}}
+        wanted = [int(x) for x in ids.split(",")[:300] if 0 < len(x) <= 19 and x.isdecimal() and int(x) < 2**63]
+        lang = tracking_translate.target(config) if tracking_translate.enabled(config) else None
+        # Sample activity first so a last write racing with the query gets another poll.
+        busy = bool(lang) and tracking_translate.running(registry)
+        items = tracking_translate.results(registry, wanted, lang)
+        return {"running": busy, "items": {str(k): v for k, v in items.items()}}
 
     @app.post("/api/tracking/translate")
     def tracking_translate_now(body: dict):
         check(body)
-        return {"ok": True, "started": tracking_translate.start(pipeline)}
+        ids = body.get("ids")
+        if "ids" in body and (not isinstance(ids, list) or not 1 <= len(ids) <= 25
+                              or any(type(i) is not int or not 0 < i < 2**63 for i in ids)):
+            raise HTTPException(400, "Invalid candidate selection")
+        return {"ok": True, "started": tracking_translate.start(pipeline, ids)}
 
     @app.get("/trial/tidy", response_class=HTMLResponse)
     def trial_tidy(request: Request):

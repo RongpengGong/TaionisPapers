@@ -118,3 +118,40 @@ def test_status_page_finds_stuck_papers_and_fixes_them(config, registry, pdfs, m
     assert wait_for(lambda: registry.get_paper(pid)["status"] == "done")
     assert c.post("/api/status/fix", json={"csrf": tok, "kind": "nope"}).status_code == 400
     assert stuck.report(registry, config)["copies"] == 0
+
+
+def test_quit_waits_for_status_page_repair_index_writes(config, pdfs, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from threading import Event
+
+    from papermap.registry import Registry
+
+    reg = Registry(config.db_path)
+    c, _, _ = setup(config, reg, pdfs, monkeypatch)
+    token = _token(c)
+    entered, finish = Event(), Event()
+    writes = []
+
+    def delayed_index(pipeline, kind):
+        entered.set()
+        if finish.wait(5):
+            pipeline.registry.create_paper(title="Last write", status="done")
+            writes.append(kind)
+
+    monkeypatch.setattr(stuck, "fix", delayed_index)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            body = {"csrf": token, "kind": "awaiting"}
+            assert c.post("/api/status/fix", json=body).json()["started"]
+            assert entered.wait(5)
+            closed = pool.submit(reg.close)
+            assert wait_for(lambda: reg._closing)
+            assert not closed.done()
+            assert c.post("/api/status/fix", json=body).status_code == 503
+        finally:
+            finish.set()
+        closed.result(5)
+    assert writes == ["awaiting"]
+    with closing(Registry(config.db_path)) as reopened:
+        assert reopened.one("SELECT count(*) FROM papers WHERE title='Last write'")[0] == 1

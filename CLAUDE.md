@@ -924,3 +924,37 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - **入口与首页**（0.2.48）：侧边栏「试读区」下面有「补 PDF」（没有缺 PDF 的论文时不显示）。论文列表顶部只有一块卡片（`_today.html`），三个标签：新文献 / 今天读什么（含「继续阅读」）/ 做了什么；一次显示一个，再点一次收起，选择记在本机浏览器（`pm_today_part`）。以后不要再往列表顶部加新卡片。
 - **工作台已从侧边栏隐藏**（0.2.48，用户决定，实际从未使用）：代码、数据表和 `/workbench` 页面都保留，在「问 AI」里说「打开工作台」仍可打开。没有用户要求不要继续开发。
 - **小队收进会议室**（0.2.49，用户决定）：侧边栏「AI 助手」只剩「会议室」。会议室首页写下题目后选「开会讨论」或「交给小队写报告」（`_meeting_home.html`、`meeting-home.js`，沿用 `/api/squads/*`；`/meetings?way=squad&topic=` 可预填，会议信息里有「把这个议题交给小队写报告」）。小队运行和会议在同一个左侧列表（`app.state.meeting_chats` / `squad_chats`）。`/squads` 改名「成员与小队」，管理成员库、自建小队和完整选项；`/squads`、`/squad/…` 在会议室自己的窗口里打开（`_meeting_window.html`）。手机远程页面不变。测试：`tests/test_meeting_squads.py`。
+
+## 28. 不用的模型（2026-12-17，用户要求，0.2.50）
+
+- 用户可以指定永远不用的模型（起因是会议室总选到他不想要的模型）。名单存在 `config.yaml` 的 `excluded_models`，按**模型名**精确匹配（不分大小写，不看渠道），所以同一个模型换订阅或接口也一样排除，名字相近的另一个模型不受影响。
+- `excluded_models.py` 是唯一判断处。`chat.model_choices`、`squad.models.choices / roster` 已经过滤（缓存里保留全部模型，恢复时不用重新检查订阅；要没过滤的用 `chat.all_models`）。存着的旧选择一律跳过：小队角色和评估者用下一个候选，会议和论文对话里的成员、主持在读取时换成该角色的候选（`Roster.reseat / allowed`），旧对话用主模型（`chat.resolve`），固定了这个模型的旧翻译任务提示重新提交。`llm.py` 在每次请求前再核对一次（`refuse`）。**以后新增选模型的地方要走这些函数。**
+- 主模型不能排除，要先换主模型；名单里的模型也不能设为主模型（409）。手机承办的会议用手机自己的模型，不受影响；手机远程页面不能改名单。
+- 入口：「设置 → 模型与账号」和「成员用什么模型」页的「不用的模型」（`_excluded_models.html`、`static/excluded-models.js`），会议室和论文对话里右键成员「以后都不用 …」。接口 `GET/POST /api/models/excluded`。
+- 测试：`tests/test_excluded_models.py`。
+
+- **左侧会议列表的右键菜单**（0.2.50，用户要求，`static/meeting-chats.js`）：打开、删除、最近删除。会议沿用原来的 `work/delete|restore`（有子会议时先问保留还是一起删）；小队运行用 `POST /api/squads/<id>/delete`（`squad_runs.deleted`，先停止，提议不再计入待审核，知识库里的报告文件保留）。列表下方「最近删除」可恢复两者（`GET /api/meetings/trash`）。手机拒绝。
+
+## 29. 工作台第二稿（2026-12-22）
+
+- 模型清单由 `workbench/models.py` 在独立临时目录读取，按可执行文件和命令缓存 600 秒。项目、文献库、任务均不参与探测。角色共享清单，每次显示与执行均应用排除名单。管理 Agent 中的重新检测只查路径、版本、可判断的登录状态和缓存，刷新才会启动 ACP 并重新枚举。Antigravity 以连接后的 ACP 配置为准。测试见 `tests/test_workbench.py`。
+- Claude 接入由 `claude_sdk.py` 监督包外 Python 进程，`claude_worker.py` 使用官方 SDK。SDK 模式回收边界、许可和实测见 [接入核对](docs/Claude-Agent-SDK-核对.md)。命令行模式保留。任务发送后不得自动重试或切换适配器。测试见 `tests/test_workbench_sdk.py`。
+- P1 项目检查存于 wb_projects.checks。仅在快照成功且收件人都成功后按用户配置执行一遍。直启进程、独立白名单环境、停止时回收，检查产生的改动纳入本轮差异。便携迁移清除命令。测试见 tests/test_workbench_execution.py。
+
+- checks.reconcile 只核对回复中明确声称修改的路径及未修改声明。核对用检查前差异，撤销用检查后最终差异。
+
+- 审批栏由 bench.guard 串行处理，一条请求只能决定一次。wb_command_rules 仅允许编码项目本机工具的简单命令完整匹配。移除项目、切换目录、关闭编码或迁移均清理规则，绝不转换为全权限。
+
+- 首字计时从取得执行槽开始，60 秒后提示，等待审批时隐藏。重启只恢复末轮中断的请求与收件人，不恢复资料和授权。手动打开已安装的内置单人任务仅预热隔离清单。
+
+- 使用 SDK 上下文和 ACP usage_update，CLI 计数及无遥测时的可见文字估算标注来源，已知上限 80% 提示。接力新建独立会话，仅在本地组装可编辑草稿，不带操作授权和原附件。复用连接前重查已排除模型。
+
+- 引擎诊断保留被动检测，真实健康检查须单次明确确认，仅支持四个内置引擎，用临时目录、固定短请求、无项目和资料，不写历史，限制并发。改写自定义命令或成员时撤回旧命令授权。
+
+- 执行记录按事件 id 保持展开状态。用单调时钟记录工具开始与结束，只有单个完成事件时不虚构耗时，展示脱敏输出，差异入口统一使用本轮快照。
+
+- P2 复测 codex app-server 的只读临时线程握手。启动计时波动明显，缺乏完整权限和停止验证，保留 codex exec。详见 docs/PaperMap-Codex-app-server-评估-2026-12-22.md。
+
+- P3 自定义 ACP 标签走 i18n.L。Windows 发现避免重复 .exe 后缀，检查命令保留反斜杠。新增模拟发现与真实子进程双向管道测试，纳入现有 windows-latest 流程。此轮只在 macOS 本机执行，Windows 实机待验。desktop/src/main.rs 中交互终端由 macOS 条件编译。
+
+- DeepSeek Harness 桌面版与 ACP 配置独立。dsh.py 提取桌面 llm-pi-ai 的声明式模型定义和 apiKeyEnv 引用，生成临时 --patch，不读凭据文件、不覆盖 ACP 同名路由，也不引入桌面插件。用户明确选择后才使用自定义端点。手动刷新时，仅配置已变的空闲 Harness 连接会回收。

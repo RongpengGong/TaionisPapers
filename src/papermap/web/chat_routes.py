@@ -20,7 +20,7 @@ from ..llm import BudgetExceeded, LLMNotConfigured
 log = logging.getLogger(__name__)
 MAX_SHOWN = 15
 REDRAW_S = 0.12  # an answer being written is redrawn at most this often
-ChatPart = Literal["all", "models", "archive"]
+ChatPart = Literal["all", "history", "models", "archive"]
 
 
 def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, background, kb_notes_path, tr=lambda s: s):
@@ -99,7 +99,9 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
                 out = error(exc)
             put("done", out)
 
-        threading.Thread(target=contextvars.copy_context().run, args=(work,), name="chat-answer", daemon=True).start()
+        context = contextvars.copy_context()
+        if not registry.start_worker(lambda: context.run(work), "chat-answer"):
+            raise HTTPException(503)
 
         def feed():
             line = lambda data: json.dumps(data, ensure_ascii=False) + "\n"  # noqa: E731
@@ -126,10 +128,14 @@ def mount_chat(app, config, registry, pipeline, md_html, json_body, pdf_file, ba
         data = chat.load(store)
         if part == "archive":
             return {"ok": True, "archive": archived(data, paper_id)}
-        return {"ok": True, "messages": [render(m, paper_id) for m in chat.number(data)["messages"]],
-                "group": group.state(paper_id) if paper_id else None,
-                "models": models(), "model": data.get("model") or "main",
-                "effort": data.get("effort") or "", "archive": archived(data, paper_id)}
+        # Rendering a saved conversation must not wait on a subscription CLI or
+        # network catalog. Keep the original combined response for older clients.
+        history = {"ok": True, "messages": [render(m, paper_id) for m in chat.number(data)["messages"]],
+                   "group": group.state(paper_id) if paper_id else None, "model": data.get("model") or "main",
+                   "effort": data.get("effort") or "", "archive": archived(data, paper_id)}
+        if part == "all":
+            history["models"] = models()
+        return history
 
     @app.get("/api/paper/{paper_id}/chat")
     def chat_get(paper_id: int, part: ChatPart = "all"):

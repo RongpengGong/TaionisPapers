@@ -26,6 +26,23 @@ def test_foreign_host_and_origin_rejected(config, registry):
     assert r.status_code == 403
 
 
+def test_cancelled_and_incomplete_background_requests_do_not_start_work(config, registry, monkeypatch):
+    from starlette.requests import ClientDisconnect, Request
+
+    c = client(config, registry)
+    assert c.post("/api/write/sources", content=b'{"ids":').status_code == 400
+    assert c.post("/api/write/sources", json=[]).status_code == 400
+    assert c.post("/api/write/sources", json={}).status_code == 403
+
+    async def interrupted(self):
+        raise ClientDisconnect()
+
+    monkeypatch.setattr(Request, "json", interrupted)
+    assert c.post("/api/write/sources", json={}).status_code == 400
+    assert c.post("/api/write", json={}).status_code == 400
+    assert registry.activity.snapshot() == ([], [])
+
+
 def _token(c):
     import re
     return re.search(r'id="csrf" value="([^"]+)"', c.get("/settings").text).group(1)

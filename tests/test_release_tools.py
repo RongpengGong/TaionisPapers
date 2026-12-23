@@ -8,7 +8,7 @@ from papermap import appupdate, demo, feedback
 from papermap.web.app import create_app
 from fastapi.testclient import TestClient
 
-from .conftest import make_pdf, OWN_TITLE, BODY
+from .conftest import make_pdf, BODY
 from .test_pipeline import make_pipeline
 from .test_web import _token
 
@@ -91,3 +91,19 @@ def test_sample_library_imports_into_its_own_group(config, registry, pdfs, monke
     assert st["done"] == 2 and len(made) == 2
     group = registry.one("SELECT id FROM collections WHERE name=?", (demo.GROUP,))
     assert group is not None
+
+
+def test_only_stable_versions_from_papermap(config):
+    for body in ({"tag_name": "v9.0.0-rc.2"}, {"tag_name": "v9.0.0", "prerelease": True},
+                 {"tag_name": "9.0.0", "draft": True}, {"tag_name": "v9.0.0/../../"},
+                 {"tag_name": "9" * 5300}, {"tag_name": [9, 0, 0]}):
+        with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=body))) as client:
+            st = appupdate.check(config, force=True, client=client)
+            assert not st["newer"] and st["url"] == appupdate.RELEASES and st["error"]
+    cache = config.data_dir / appupdate.STATE
+    cache.write_text(json.dumps({"latest": "v9.9.0", "url": "javascript:alert(1)"}))
+    assert appupdate.state(config)["url"] == appupdate.RELEASES
+    body = {"tag_name": "v10.11.12", "html_url": "https://example.invalid/fake"}
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=body))) as client:
+        st = appupdate.check(config, force=True, client=client)
+    assert st["newer"] and st["url"] == appupdate.RELEASES + "/tag/v10.11.12"

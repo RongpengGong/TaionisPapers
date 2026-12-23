@@ -123,7 +123,7 @@
 
   <h3>{{ _("运行记录") }}</h3>
   {% if runs %}
-  <table class="squad-runs">
+  <div class="pm-table-scroll"><table class="squad-runs">
     <thead><tr><th>{{ _("小队") }}</th><th>{{ _("目标") }}</th><th>{{ _("状态") }}</th><th>{{ _("任务") }}</th><th>{{ _("费用") }}</th><th>{{ _("待确认") }}</th><th>{{ _("时间") }}</th></tr></thead>
     <tbody>
     {% for r in runs %}
@@ -133,7 +133,7 @@
       <td>{% if r.pending %}<b>{{ r.pending }}</b>{% endif %}</td><td class="muted small">{{ r.created_at[:16]|replace('T', ' ') }}</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p class="muted">{{ _("还没有运行过小队。") }}</p>
   {% endif %}

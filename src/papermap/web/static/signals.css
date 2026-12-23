@@ -1,0 +1,63 @@
+.sig-page { container:signals / inline-size; max-width:1420px; margin:auto; padding-bottom:60px; }
+.sig-page h1,.sig-page h2 { margin:0; overflow-wrap:anywhere; }
+.sig-page h2 { font-size:17px; }
+.sig-row { display:flex; gap:9px; align-items:center; flex-wrap:wrap; }
+.sig-row > .ghost-btn, .sig-filter :is(label, select, input, button) { margin:0; }
+.sig-filter { margin-top:16px; gap:9px 10px; }
+.sig-filter :is(select,button,label) { min-height:36px; box-sizing:border-box; font-size:13px; }
+.sig-page .sig-filter select:not([multiple]) { width:auto; max-width:min(100%,264px); text-overflow:ellipsis; }
+.sig-filter-actions,.sig-filter label { display:inline-flex; align-items:center; gap:12px; }
+.sig-filter-actions { max-width:100%; flex-wrap:wrap; }
+.sig-filter label { gap:7px; cursor:pointer; font-weight:500; line-height:1.35; }
+.sig-filter input[type=checkbox] { width:15px; height:15px; flex:none; }
+.sig-filter button { padding:6px 15px; font-weight:600; }
+.sig-split { display:grid; grid-template-columns:minmax(0, .88fr) minmax(0,1.35fr); gap:18px; margin-top:20px; }
+.sig-page .card { padding:18px; border-radius:18px; margin:0 0 16px; }
+.sig-lead { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; }
+.sig-stat { font-size:38px; font-weight:650; letter-spacing:-.03em; margin:10px 0; line-height:1.05; }
+.sig-stat span { display:inline-block; font-size:13px; letter-spacing:0; padding-left:9px; color:var(--muted); }
+.sig-bars { display:flex; gap:4px; height:32px; width:80px; align-items:end; }
+.sig-bars i { flex:1; min-height:2px; background:color-mix(in srgb,var(--accent) 38%,transparent); border-radius:4px 4px 1px 1px; }
+.sig-bars i:last-child { background:var(--accent); }
+.sig-lead .sig-bars { height:70px; width:138px; margin:0 auto 9px; }
+.sig-topic { display:grid; align-items:center; gap:12px; grid-template-columns:minmax(0,1fr) 80px 38px 40px;
+  padding:13px 6px; font-size:13px; color:var(--fg); border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+.sig-topic>strong,.sig-topic>span:last-child { text-align:right; }
+.sig-topic.on,.sig-topic:hover { border-radius:10px; background:var(--accent-soft); }
+.sig-up { color:var(--ok); }
+.sig-topic small { display:block; font-size:11px; color:var(--muted); }
+.sig-topics { max-height:72vh; overflow:auto; }
+.sig-item { border-top:1px solid var(--line); padding:16px 0; line-height:1.55; }
+.sig-item > a { display:block; font-size:15px; font-weight:590; color:var(--fg); margin:4px 0; }
+.sig-item.seen>a,.sig-item.seen .tr-title-tr,.sig-item small { color:var(--muted); }
+.sig-paper .tr-title-tr { margin:4px 0 0; }
+.sig-item .badge { margin:0; }
+.sig-paper .sig-bottom { gap:6px; }
+.sig-paper .sig-bottom > button { margin-left:auto; }
+.sig-item:last-child { padding-bottom:0; }
+.sig-page .sig-split > div { min-width:0; }
+.sig-split .sig-lead > div { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.sig-lead .sig-bars { max-width:100%; }
+.sig-page .sig-row :is(.ghost-btn,.badge), .sig-filter-actions > * {
+  max-width:100%; white-space:normal; overflow-wrap:anywhere;
+}
+.sig-page :is(.muted,.sig-row > a) { overflow-wrap:anywhere; }
+.sig-item .sig-row { margin-top:10px; }
+.sig-item :is(.sig-row,.sig-row button) { font-size:12px; }
+.sig-topic,.sig-item { overflow-wrap:anywhere; }
+@container signals (max-width:825px) { .sig-split { grid-template-columns:minmax(0,1fr); } .sig-topics { max-height:330px; } }
+@container signals (max-width:640px) {
+  .sig-filter { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .sig-page .sig-filter select:not([multiple]) { width:100%; max-width:none; }
+  .sig-filter select[name=project], .sig-filter select[name=watch], .sig-filter-actions { grid-column:1 / -1; }
+  .sig-filter-actions { justify-content:space-between; }
+  .sig-page .card { padding:14px; }
+  .sig-topic { grid-template-columns:minmax(0,1fr) 64px 32px 38px; gap:7px; padding-inline:0; }
+  .sig-topic .sig-bars { width:64px; }
+}
+@container signals (max-width:340px) {
+  .sig-topic { grid-template-columns:minmax(0,1fr) 32px 36px; }
+  .sig-topic .sig-bars { display:none; }
+  .sig-page .tr-head { gap:5px; }
+  .sig-page .tr-head h1 { font-size:20px; }
+}

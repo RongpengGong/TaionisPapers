@@ -103,7 +103,7 @@ def mount_api(app: FastAPI, config: Config, registry: Registry, pipeline: Pipeli
 
     @router.get("/search")
     def fulltext(q: str = Query(min_length=1, max_length=256), limit: int = Query(50, ge=1, le=100)):
-        hits = search.search(registry, q, limit=limit)
+        hits = search.search(registry, q, limit=limit, include_body=False)
         return {"items": [{"paper_id": hit["paper_id"], "kind": hit["kind"], "label": hit["label"],
                            "page": hit["page"] + 1 if hit["page"] is not None else None,
                            "snippet": hit["snippet"]} for hit in hits]}

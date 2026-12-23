@@ -19,6 +19,7 @@ from .kb_writer import atomic_write, write_card
 from .llm import BudgetExceeded, LLMClient, LLMError, LLMNotConfigured
 from .metadata import MetadataClient, MetadataUnavailable
 from . import ocr
+from . import pdf_tasks
 from .evidence import document_revision
 from .pdf_extract import extract_for_llm, read_info
 from . import classify as clf
@@ -114,6 +115,7 @@ class Pipeline:
         self.llm = llm or LLMClient(config, registry)
         self.threshold = float(config.metadata.get("title_match_threshold", 85))
         self._lock = threading.Lock()  # one file at a time
+        self._card_locks = tuple(threading.Lock() for _ in range(64))
         self._llm_block_reported = False
         self.embedder = newfields.Embedder(config)
         # While True, new papers are registered (DOI, metadata) but not sent to
@@ -179,7 +181,7 @@ class Pipeline:
             self._import_promote(row["paper_id"], p)
             return self._resume_if_pending(row["paper_id"]) or "duplicate_file"
 
-        info = read_info(p, cache=ocr.cache_for(p, self.config.data_dir))
+        info = pdf_tasks.run(read_info, p, cache=ocr.cache_for(p, self.config.data_dir))
         if info.error:
             pid = self.registry.create_paper(title=p.stem, status="error", status_detail=f"Cannot read PDF: {info.error}")
             self.registry.upsert_file(sha, str(p), st.st_size, st.st_mtime, pid)
@@ -354,7 +356,7 @@ class Pipeline:
             old_fid = pref[1] if pref else (int(first["id"]) if first else None)
             if known is not None and known["id"] == old_fid:
                 raise ValueError("这就是现在显示的 PDF。")
-            info = read_info(src, cache=ocr.cache_for(src, self.config.data_dir))
+            info = pdf_tasks.run(read_info, src, cache=ocr.cache_for(src, self.config.data_dir))
             if info.error:
                 raise ValueError("无法读取这个 PDF，请检查文件是否损坏或加密。")
             candidates = doimod.rank_candidates(doimod.from_pdf_metadata(info.info, info.xmp),
@@ -472,7 +474,7 @@ class Pipeline:
                         f"这个 PDF 现在是另一篇论文《{(other['title'] if other else '')[:80]}》的文件。"
                         "移到这篇以后，那一篇就不再有这个 PDF。", "move", known["paper_id"])
                 moved_from = known["paper_id"]
-            info = read_info(src, cache=ocr.cache_for(src, self.config.data_dir))
+            info = pdf_tasks.run(read_info, src, cache=ocr.cache_for(src, self.config.data_dir))
             if info.error:
                 raise ValueError("无法读取这个 PDF，请检查文件是否损坏或加密。")
             if info.is_supplement and not force:
@@ -689,8 +691,8 @@ class Pipeline:
 
         self.registry.update_paper(paper_id, status="extracting", status_detail=None)
         try:
-            text = extract_for_llm(path, int(self.config.llm.get("max_input_chars", 60000)),
-                                   cache=ocr.cache_for(path, self.config.data_dir))
+            text = pdf_tasks.run(extract_for_llm, path, int(self.config.llm.get("max_input_chars", 60000)),
+                                 cache=ocr.cache_for(path, self.config.data_dir))
         except Exception as exc:  # noqa: BLE001
             self.registry.update_paper(paper_id, status="error", status_detail=f"Text extraction failed: {exc}")
             self.registry.log("error", f"Text extraction failed for paper #{paper_id}: {exc}", paper_id)
@@ -773,6 +775,12 @@ class Pipeline:
         return "processed"
 
     def _refresh_card(self, paper_id: int) -> None:
+        # Acquire before reading metadata. A slower star/group refresh must
+        # never publish an older snapshot over a subsequent title correction.
+        with self._card_locks[int(paper_id) % len(self._card_locks)]:
+            self._write_current_card(paper_id)
+
+    def _write_current_card(self, paper_id: int) -> None:
         row = self.registry.get_paper(paper_id)
         # a deleted paper's folder is in the trash: writing its card again would block restoring it
         if row is None or not row["card_json"] or row["status"] == "ignored":
@@ -1255,28 +1263,43 @@ class Pipeline:
 
     def reindex(self, paper_id: int, force: bool = False) -> bool:
         """Full-text index + data-resource extraction (both skip unchanged papers)."""
-        from . import resources, search
+        with pdf_tasks.key_lock(("reindex", self.registry.db_path, paper_id)):
+            return self._reindex(paper_id, force)
 
-        pdf = self.pdf_for(paper_id)
+    def _reindex(self, paper_id: int, force: bool) -> bool:
+        from . import figures, resources, revision_cache, search
+
+        reg = self.registry
         try:
-            changed = search.index_paper(self.config.knowledge_dir, self.registry, paper_id, pdf, force)
+            pdf = self.pdf_for(paper_id)
+            revision = revision_cache.revision(reg, paper_id, pdf, force=force) if pdf is not None else None
+            changed = search.index_paper(self.config.knowledge_dir, reg, paper_id, pdf, force, revision=revision)
+        except revision_cache.OfflineFile:
+            return False  # a passive scan should not make a cloud provider download the file
         except Exception:  # noqa: BLE001 - search must never break processing
             log.exception("indexing paper %s failed", paper_id)
             return False
-        if pdf is not None:
-            try:
-                from . import figures
-
-                figures.sync(self.registry, paper_id, pdf)
-            except Exception:  # noqa: BLE001
-                log.exception("figure detection failed for paper %s", paper_id)
-        resources.ensure_schema(self.registry)
-        missing = self.registry.one("SELECT 1 FROM data_resources WHERE paper_id=? LIMIT 1", (paper_id,)) is None
-        if pdf is not None and (changed or (missing and force)):
-            try:
-                resources.store(self.registry, paper_id, resources.extract_pdf(pdf))
-            except Exception:  # noqa: BLE001
-                log.exception("resource extraction failed for paper %s", paper_id)
+        if pdf is None:
+            return changed
+        try:
+            figures.sync(reg, paper_id, pdf, revision=revision)
+        except Exception:  # noqa: BLE001
+            log.exception("figure detection failed for paper %s", paper_id)
+        try:
+            resources.ensure_schema(reg)
+            old = reg.one("SELECT revision FROM resource_revisions WHERE paper_id=?", (paper_id,))
+            # A missing marker may be a valid old library. Only start work on
+            # change, but retry a failed extraction on the next passive pass.
+            if force or (changed if not old else old["revision"] != revision):
+                if not old:
+                    reg.execute("INSERT OR IGNORE INTO resource_revisions(paper_id,revision) VALUES (?, '')",
+                                (paper_id,))
+                items = pdf_tasks.run(resources.extract_pdf, pdf)
+                if document_revision(pdf) != revision:
+                    raise OSError("PDF changed during resource extraction")
+                resources.store(reg, paper_id, items, revision=revision)
+        except Exception:  # noqa: BLE001
+            log.exception("resource extraction failed for paper %s", paper_id)
         return changed
 
     def _fetch_citations(self, paper_id: int) -> None:
@@ -1312,9 +1335,29 @@ class Pipeline:
             log.info("citation refresh skipped: %s", exc)
 
     def reindex_all(self, force: bool = False) -> int:
-        n = 0
-        for row in self.registry.query("SELECT id FROM papers WHERE status != 'ignored'"):
-            n += self.reindex(row["id"], force)
+        from . import search
+
+        search.backfill(self.registry, force=force)
+        n, cursor = 0, 0
+        # Page by ID so startup never materializes a large library in Python.
+        end = self.registry.one("SELECT max(id) FROM papers")[0] or 0
+        while cursor < end and not self.registry._closing:
+            # Metadata-only references have no full text to collect. Still revisit
+            # a paper whose last file or annotation disappeared to remove stale hits.
+            batch = self.registry.query(
+                "SELECT p.id, (p.kb_path IS NOT NULL OR EXISTS(SELECT 1 FROM files WHERE paper_id=p.id) "
+                "OR EXISTS(SELECT 1 FROM annotations WHERE paper_id=p.id) "
+                "OR EXISTS(SELECT 1 FROM search_rows WHERE paper_id=p.id)) AS needed "
+                "FROM papers p WHERE p.id>? AND p.id<=? AND p.status!='ignored' ORDER BY p.id LIMIT 256",
+                (cursor, end))
+            if not batch:
+                break
+            for row in batch:
+                if self.registry._closing:
+                    return n
+                cursor = row["id"]
+                if row["needed"]:
+                    n += self.reindex(cursor, force)
         return n
 
     def place_pdfs(self, paper_id: int) -> None:

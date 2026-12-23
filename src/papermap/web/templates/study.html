@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ _("多篇阅读") }} · Taionis Papers{% endblock %}
+{% block head %}
+<script>
+document.documentElement.classList.add("study-workspace");
+try { document.documentElement.toggleAttribute("data-sidebar-collapsed", localStorage.getItem("pm.study.sidebar.collapsed") !== "false"); } catch {}
+</script>
+<link rel="stylesheet" href="/static/study.css?v={{ static_v }}">
+{% endblock %}
+{% block content_class %}study-content{% endblock %}
+{% block content %}
+<script id="study-data" type="application/json">{{ {"papers":study_papers, "resume":reading_resume, "key":workspace_key}|tojson }}</script>
+<div id="study" class="study">
+  <header class="study-head">
+    <a class="study-back" id="study-back" href="/" title="{{ _('返回文献库') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>{{ _("文献库") }}
+    </a>
+    <h1>{{ _("多篇阅读") }}</h1><span class="study-count">{{ study_papers|length }}</span>
+    {% if study_papers %}
+    <div class="study-tools" role="group" aria-label="{{ _('阅读布局') }}">
+      <button id="study-swap" title="{{ _('交换左右两篇') }}" aria-label="{{ _('交换左右两篇') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg>
+      </button>
+      <button id="study-mode" aria-pressed="false" title="{{ _('只看当前论文') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg>
+        <span>{{ _("单篇") }}</span>
+      </button>
+    </div>
+    <span class="grow"></span>
+    <div class="study-tools" role="group" aria-label="{{ _('多篇阅读工具') }}">
+      <button data-tool="search" aria-controls="study-search" aria-expanded="false" title="{{ _('跨篇查找') }} (⇧⌘F)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>{{ _("跨篇查找") }}
+      </button>
+      <button data-tool="compare" aria-controls="study-compare" aria-expanded="false">{{ icon('evidence') }}{{ _("证据对照") }}</button>
+      <button data-tool="ask" aria-controls="study-ask" aria-expanded="false">{{ icon('assistant') }}{{ _("问 AI") }}</button>
+    </div>
+    {% endif %}
+  </header>
+  {% if not study_papers %}
+    <div class="study-message">{{ _("这些论文已移出文献库，请返回重新选择。") }}</div>
+  {% else %}
+    {% if removed %}<div class="small muted">{{ _("已跳过移出文献库的论文。") }}</div>{% endif %}
+    <div id="study-body">
+      <div id="study-pages">
+      {% for side, label in [('left', _('左侧论文')), ('right', _('右侧论文'))] %}
+        <section class="study-sheet" data-side="{{ side }}" aria-label="{{ label }}">
+          <div class="study-doc">
+            <span class="study-number"></span>
+            <select aria-label="{{ label }}"></select>
+            <button type="button" class="study-choose" title="{{ _('切换论文') }}" aria-label="{{ _('切换论文') }}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+          </div>
+          <div class="study-reader-slot"></div>
+        </section>
+        {% if loop.first %}<div class="study-handle" id="study-split" tabindex="0" role="separator" aria-orientation="vertical"
+          aria-label="{{ _('调整两篇论文的宽度') }}" aria-valuemin="25" aria-valuemax="75" title="{{ _('拖动调整，双击复原') }}"></div>{% endif %}
+      {% endfor %}
+      </div>
+      <div class="study-handle" id="study-resize" tabindex="0" role="separator" aria-orientation="vertical"
+        aria-label="{{ _('调整工具栏宽度') }}" title="{{ _('拖动调整，双击复原') }}" hidden></div>
+      <aside class="study-drawer" hidden>
+        <div class="study-drawer-title">
+          <h2></h2>
+          <button type="button" id="study-close" title="{{ _('收起') }} (Esc)" aria-label="{{ _('收起') }}">×</button>
+        </div>
+        <section id="study-search" hidden>
+          <form id="study-query">
+            <input id="study-q" type="search" placeholder="{{ _('在所选论文的原文中查找') }}" aria-label="{{ _('跨篇查找') }}" maxlength="256" required autocomplete="off">
+            <button type="submit">{{ _("查找") }}</button>
+          </form>
+          <div id="study-search-state" class="study-meta" role="status"></div>
+          <div id="study-results" class="study-scroll"></div>
+          <div id="study-nav" hidden>
+            <button id="study-prev">{{ _("上一组结果") }}</button><span></span><button id="study-more">{{ _("下一组结果") }}</button>
+          </div>
+        </section>
+        <section id="study-compare" hidden>
+          <div class="study-options">
+            <label for="study-field">{{ _("对照维度") }}</label>
+            <select id="study-field">
+              <option value="all">{{ _("全部维度") }}</option>
+              <option value="methods">{{ _("方法") }}</option>
+              <option value="sample_source">{{ _("样本来源") }}</option>
+              <option value="size">{{ _("样本量") }}</option>
+              <option value="analysis_unit">{{ _("比较 / 分析单位") }}</option>
+              <option value="findings">{{ _("结果") }}</option>
+              <option value="limitations">{{ _("局限") }}</option>
+              <option value="conflict">{{ _("相反证据") }}</option>
+            </select>
+            <button id="study-refresh">{{ _("刷新") }}</button>
+            {% if not request.state.remote %}<a class="ghost-btn" href="/workbench?papers={{ study_papers|map(attribute='id')|join(',') }}">{{ _("交给工作台") }} ↗</a>{% endif %}
+          </div>
+          <div id="study-comparisons" class="study-scroll"></div>
+        </section>
+        <section id="study-ask" hidden>
+          <div id="study-answer" class="study-scroll" aria-live="polite"></div>
+          <form id="study-question">
+            <textarea maxlength="2000" rows="3" required placeholder="{{ _('这些论文的方法和结论有哪些不同？') }}" aria-label="{{ _('向所选论文提问') }}"></textarea>
+            <input type="text" maxlength="256" placeholder="{{ _('检索关键词（可选，建议用原文术语）') }}" aria-label="{{ _('检索关键词') }}">
+            {% if key_set %}
+              <p class="study-meta">{{ _("仅在提问时向当前模型发送问题、所选论文的标题和相关原文，可能产生费用。") }}</p>
+              <button type="submit">{{ _("向所选论文提问") }}</button>
+            {% else %}
+              <a href="/settings">{{ _("先连接模型以使用多篇问答") }}</a>
+            {% endif %}
+          </form>
+        </section>
+      </aside>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/study.js?v={{ static_v }}"></script>
+<script src="/static/study-tools.js?v={{ static_v }}"></script>
+{% endblock %}

@@ -1,6 +1,6 @@
 {# One "this paper may answer your question" reminder. show: 'question' (inside a paper) or 'paper' (review / evidence pages). #}
 {% macro ghit(h, show='question') %}
-<article class="ghit" data-soft="ghit-{{ h.id }}" data-ghit="{{ h.id }}" data-status="{{ h.status }}">
+<article id="ghit-{{ h.id }}" class="ghit" data-soft="ghit-{{ h.id }}" data-ghit="{{ h.id }}" data-status="{{ h.status }}">
   <div class="ghit-head">
     <span class="ghit-tag">{{ _("可能回答了你的问题") }}</span>
     {% if h.status != 'new' %}<span class="muted small">{{ h.status_label }}</span>{% endif %}

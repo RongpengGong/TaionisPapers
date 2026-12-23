@@ -12,7 +12,7 @@ import json
 import re
 from uuid import uuid4
 
-from . import chat, library, meeting_roster, notecards
+from . import chat, excluded_models, library, meeting_roster, notecards
 from .kb_writer import editable_part
 from .meeting_chair import Chair
 from .meeting_sources import MARK, PIECE
@@ -112,8 +112,11 @@ class PaperTalk(Talk):
 
     def load_room(self, rid):
         row, data = self.db.get_paper(-rid), chat.load(self.store(rid))
-        return dict(id=rid, title=f"一起读论文《{row['title'] or ''}》", source=self.text(row), members=data.get("members") or [],
-                    chair_model=data.get("model") or "main", chair_effort=data.get("effort") or "", policy="{}", parent_id=None,
+        picked = data.get("model") or "main"
+        if excluded_models.banned(self.config, picked):
+            picked, data["effort"] = "main", ""
+        return dict(id=rid, title=f"一起读论文《{row['title'] or ''}》", source=self.text(row), members=self.roster.allowed(data.get("members") or []),
+                    chair_model=picked, chair_effort=data.get("effort") or "", policy="{}", parent_id=None,
                     material_refs=[dict(kind="paper", id=str(row["id"]), title=row["title"] or "")])
 
     def text(self, row):
@@ -167,7 +170,7 @@ class PaperTalk(Talk):
     # ------------------------------------------------------------ what the reader does
     def roster_of(self, rid):
         """The members who are here now (without reading the paper)."""
-        return chat.load(self.store(rid)).get("members") or []
+        return self.roster.allowed(chat.load(self.store(rid)).get("members") or [])
 
     def waits(self, rid):
         """The list that still needs a yes."""

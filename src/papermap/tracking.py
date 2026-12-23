@@ -14,15 +14,19 @@ import json
 import logging
 import re
 import threading
-import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
-from rapidfuzz import fuzz
+from rapidfuzz import fuzz, process
 
+from . import discovery
+from . import tracking_recovery as recovery
 from .doi import normalize as norm_doi
+from .europe_pmc import EuropePMC
 from .i18n import L
+from .matcher import TextBatch, compile_query
+from .metadata import SourceUnavailable
 from .registry import Registry, now_iso
 
 log = logging.getLogger(__name__)
@@ -30,7 +34,8 @@ log = logging.getLogger(__name__)
 KINDS = {"field": L("学科"), "cites": L("引用了库内论文"), "author": L("关注的作者"), "gap": L("证据缺口")}
 STATUSES = {"new": L("新的"), "later": L("稍后看"), "wanted": L("正在找 PDF"), "imported": L("已收进来"),
             "dismissed": L("不感兴趣")}
-SOURCE_NAMES = {"openalex": "OpenAlex", "pubmed": "PubMed", "biorxiv": "bioRxiv / medRxiv"}
+SOURCE_NAMES = {"openalex": "OpenAlex", "pubmed": "PubMed", "biorxiv": "bioRxiv / medRxiv",
+                "europepmc": "Europe PMC"}
 OVERLAP_DAYS = 7          # re-query a week before the last success: indexing lags publication dates
 FIRST_LOOKBACK_DAYS = 30  # a new watch starts this far back
 RUN_EVERY_H = 20
@@ -65,6 +70,8 @@ CREATE INDEX IF NOT EXISTS idx_track_cand_status ON track_candidates(status, sco
 CREATE INDEX IF NOT EXISTS idx_track_cand_page ON track_candidates(status, score DESC, pub_date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_track_cand_paper ON track_candidates(paper_id);
 CREATE INDEX IF NOT EXISTS idx_track_cand_oa ON track_candidates(openalex_id);
+CREATE INDEX IF NOT EXISTS idx_track_cand_pmid ON track_candidates(pmid);
+CREATE INDEX IF NOT EXISTS idx_track_cand_year_title ON track_candidates(year, title_key);
 CREATE INDEX IF NOT EXISTS idx_track_cand_title ON track_candidates(title_key);
 CREATE TABLE IF NOT EXISTS track_hits (
     candidate_id INTEGER NOT NULL REFERENCES track_candidates(id) ON DELETE CASCADE,
@@ -83,13 +90,7 @@ CANDIDATE_COLUMNS = {"dest": "TEXT NOT NULL DEFAULT 'library'",  # trial (试读
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        have = {r[1] for r in registry.conn.execute("PRAGMA table_info(track_candidates)")}
-        for col, decl in CANDIDATE_COLUMNS.items():
-            if col not in have:
-                registry.conn.execute(f"ALTER TABLE track_candidates ADD COLUMN {col} {decl}")
-        registry.conn.commit()
+    registry.ensure_schema(SCHEMA, {"track_candidates": CANDIDATE_COLUMNS})
 
 
 def settings(config) -> dict:
@@ -108,7 +109,7 @@ def _state(registry, key, value=None):
 
 
 def title_key(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (title or "").lower())[:200]
+    return discovery.title_key(title)
 
 
 # ------------------------------------------------------------------ watches
@@ -178,7 +179,9 @@ def watches(registry: Registry) -> list[dict]:
     for w in registry.query("SELECT * FROM track_watches ORDER BY kind='cites' DESC, kind, label"):
         d = dict(w)
         d["kind_label"] = KINDS.get(d["kind"], d["kind"])
-        d["cursors"] = [dict(c) for c in registry.query("SELECT * FROM track_cursors WHERE watch_id=?", (w["id"],))]
+        d["cursors"] = [dict(c, source_label=SOURCE_NAMES.get(c["source"], c["source"]),
+                             last_error=_failure_label(c["last_error"]) if c["last_error"] else None)
+                        for c in registry.query("SELECT * FROM track_cursors WHERE watch_id=?", (w["id"],))]
         out.append(d)
     return out
 
@@ -232,9 +235,9 @@ class OpenAlexSource:
                   "sort": "relevance_score:desc" if search else "publication_date:desc",
                   **self.md._openalex_params()}  # noqa: SLF001
         body = self.md._get_json(self.API, params, cache=False)  # noqa: SLF001
-        if body is None:
-            raise RuntimeError("OpenAlex returned no result")
-        return [self.parse(w) for w in body.get("results", [])]
+        if not isinstance(body, dict) or not isinstance(body.get("results"), list):
+            raise RuntimeError("OpenAlex: invalid response")
+        return [self.parse(w) for w in body["results"]]
 
     def fetch(self, registry: Registry, watch, since: date, per_page: int) -> list[dict]:
         base = f"from_publication_date:{since.isoformat()},type:article|preprint|review|letter"
@@ -259,9 +262,10 @@ class OpenAlexSource:
         loc = w.get("primary_location") or {}
         src = loc.get("source") or {}
         urls = []
-        for l in [w.get("best_oa_location")] + list(w.get("locations") or []):
-            if l and l.get("is_oa") and l.get("pdf_url") and l["pdf_url"] not in urls:
-                urls.append(l["pdf_url"])
+        for location in [w.get("best_oa_location")] + list(w.get("locations") or []):
+            url = (location or {}).get("pdf_url")
+            if url and location.get("is_oa") and url not in urls:
+                urls.append(url)
         ids = w.get("ids") or {}
         pmcid = (ids.get("pmcid") or "").rstrip("/").rsplit("/", 1)[-1]
         pmcid = f"PMC{pmcid}" if pmcid.isdigit() else pmcid  # OpenAlex sometimes gives the bare number
@@ -331,13 +335,7 @@ def parse_query(q: str):
 
 
 def query_matches(tree, text: str) -> bool:
-    if tree is None:
-        return False
-    kind, val = tree
-    if kind == "t":
-        return re.search(r"(?<![a-z0-9])" + re.escape(val) + r"(?![a-z0-9])", text) is not None
-    hits = (query_matches(t, text) for t in val)
-    return all(hits) if kind == "and" else any(hits)
+    return compile_query(tree)(text)
 
 
 class PubMedSource:
@@ -347,9 +345,9 @@ class PubMedSource:
     BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
     MIN_INTERVAL = 0.4  # NCBI allows 3 requests per second without an API key
 
-    def __init__(self, metadata):
+    def __init__(self, metadata, *, timeout=None):
         self.md = metadata
-        self._last = 0.0
+        self.timeout = timeout or httpx.Timeout(30, connect=12)
 
     def supports(self, kind: str) -> bool:
         return kind in ("field", "gap")
@@ -358,37 +356,34 @@ class PubMedSource:
         params = {**params, "tool": "PaperMap"}
         if getattr(self.md, "email", ""):
             params["email"] = self.md.email
-        delay = 1.0
-        for attempt in range(4):
-            wait = self._last + self.MIN_INTERVAL - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            self._last = time.monotonic()
-            try:
-                r = self.md.http.get(f"{self.BASE}/{path}", params=params, timeout=40)
-            except httpx.HTTPError as exc:
-                if attempt == 3:
-                    raise RuntimeError(f"PubMed: {exc}") from exc
-            else:
-                if r.status_code == 200:
-                    return r
-                if r.status_code not in (429, 500, 502, 503) or attempt == 3:
-                    raise RuntimeError(f"PubMed: HTTP {r.status_code}")
-            time.sleep(delay)
-            delay *= 2
-        raise RuntimeError("PubMed: no answer")
+        response = self.md.request(f"{self.BASE}/{path}", params, interval=self.MIN_INTERVAL,
+                                   as_json=path == "esearch.fcgi", timeout=self.timeout)
+        if response.status_code != 200:
+            raise RuntimeError(f"PubMed: HTTP {response.status_code}")
+        return response
+
+    def _ids(self, term: str, limit: int):
+        data = self._get("esearch.fcgi", {"db": "pubmed", "term": term, "retmax": limit, "retmode": "json",
+                                           "sort": "relevance"}).json()
+        result = data.get("esearchresult") if isinstance(data, dict) else None
+        if not isinstance(result, dict) or result.get("ERROR") or not isinstance(result.get("idlist"), list):
+            raise RuntimeError("PubMed: invalid response or query")
+        ids = result["idlist"]
+        if (result.get("errorlist") or (not ids and str(result.get("count", 0)) != "0")
+                or not all(isinstance(s, str) and re.fullmatch(r"[1-9][0-9]{0,15}", s) for s in ids)):
+            raise RuntimeError("PubMed: invalid response or query")
+        return ids
 
     def fetch(self, registry: Registry, watch, since: date, per_page: int) -> list[dict]:
         q = (watch["query"] or "").strip()
         if not q:
             return []
         term = f'({q}) AND ("{since:%Y/%m/%d}"[EDAT] : "3000"[EDAT])'
-        ids = self._get("esearch.fcgi", {"db": "pubmed", "term": term, "retmax": per_page, "retmode": "json",
-                                         "sort": "relevance"}).json().get("esearchresult", {}).get("idlist", [])
+        ids = self._ids(term, per_page)
         if not ids:
             return []
         xml = self._get("efetch.fcgi", {"db": "pubmed", "id": ",".join(ids), "retmode": "xml"}).text
-        return self.parse(xml)
+        return self.parse(xml, expected=ids)
 
     def search(self, query: str, limit: int, since_year: int | None = None) -> list[dict]:
         """Relevance-ranked PubMed search (PubMed syntax such as MeSH terms works), in rank order."""
@@ -397,20 +392,30 @@ class PubMedSource:
             return []
         if since_year:
             term = f'({term}) AND ("{since_year}/01/01"[dp] : "3000"[dp])'
-        ids = self._get("esearch.fcgi", {"db": "pubmed", "term": term, "retmax": limit, "retmode": "json",
-                                         "sort": "relevance"}).json().get("esearchresult", {}).get("idlist", [])
+        ids = self._ids(term, limit)
         if not ids:
             return []
-        recs = {r["pmid"]: r for r in self.parse(self._get("efetch.fcgi", {"db": "pubmed", "id": ",".join(ids),
-                                                                            "retmode": "xml"}).text)}
+        xml = self._get("efetch.fcgi", {"db": "pubmed", "id": ",".join(ids), "retmode": "xml"}).text
+        recs = {r["pmid"]: r for r in self.parse(xml, expected=ids)}
         return [recs[i] for i in ids if i in recs]
 
     @staticmethod
-    def parse(xml: str) -> list[dict]:
+    def parse(xml: str, *, expected: list[str] | None = None) -> list[dict]:
         import xml.etree.ElementTree as ET
 
         out = []
-        root = ET.fromstring(xml)
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError:
+            raise RuntimeError("PubMed: invalid article response") from None
+        if root.tag != "PubmedArticleSet" or root.find("ERROR") is not None:
+            raise RuntimeError("PubMed: invalid article response")
+        if expected is not None:
+            # Validate before filtering errata and other excluded record types.
+            returned = {s.text for path in ("PubmedArticle/MedlineCitation/PMID", "PubmedBookArticle/BookDocument/PMID")
+                        for s in root.findall(path)}
+            if returned != set(expected):
+                raise RuntimeError("PubMed: incomplete article response")
         for art in root.iter("PubmedArticle"):
             cit = art.find("MedlineCitation")
             a = cit.find("Article") if cit is not None else None
@@ -471,21 +476,24 @@ class BioRxivSource:
         self.md = metadata
         self._cache: dict[str, list[dict]] = {}
         self._since: dict[str, date] = {}
+        self._texts: dict[str, TextBatch] = {}
 
     def supports(self, kind: str) -> bool:
         return kind in ("field", "gap")
 
     def _window(self, server: str, since: date) -> list[dict]:
         if server in self._since and self._since[server] <= since:
-            return [r for r in self._cache[server] if (r.get("pub_date") or "") >= since.isoformat()]
+            return self._cache[server]  # the per-watch cutoff is applied after matching
         recs, cursor, today = [], 0, date.today().isoformat()
         for _ in range(self.MAX_PAGES):
             body = self.md._get_json(f"{self.API}/{server}/{since.isoformat()}/{today}/{cursor}/json", None, cache=False)  # noqa: SLF001
-            if body is None:
-                raise RuntimeError(f"{server}: no answer")
-            batch = body.get("collection") or []
+            if not isinstance(body, dict) or not isinstance(body.get("collection"), list):
+                raise RuntimeError(f"{server}: invalid response")
+            batch = body["collection"]
             recs += [self.parse(r, server) for r in batch]
             msg = (body.get("messages") or [{}])[0]
+            if str(msg.get("status", "ok")).lower() not in ("ok", "no records found"):
+                raise RuntimeError(f"{server}: rejected date range")
             total = int(msg.get("total") or msg.get("count") or 0)
             cursor += len(batch)
             if not batch or cursor >= total:
@@ -495,6 +503,7 @@ class BioRxivSource:
             if r["doi"] and (r["doi"] not in latest or r["version"] > latest[r["doi"]]["version"]):
                 latest[r["doi"]] = r
         self._cache[server], self._since[server] = list(latest.values()), since
+        self._texts.pop(server, None)
         return self._cache[server]
 
     def fetch(self, registry: Registry, watch, since: date, per_page: int) -> list[dict]:
@@ -502,10 +511,13 @@ class BioRxivSource:
         if tree is None:
             return []
         out = []
+        cutoff = since.isoformat()
         for server in self.SERVERS:
-            for r in self._window(server, since):
-                if query_matches(tree, f"{r['title']} {r['abstract']}".lower()):
-                    out.append(r)
+            rows = self._window(server, since)
+            if server not in self._texts:
+                self._texts[server] = TextBatch(rows)
+            hits = self._texts[server].match(tree)
+            out.extend(r for r, hit in zip(rows, hits) if hit and (r.get("pub_date") or "") >= cutoff)
         return out[: per_page * 2]
 
     @staticmethod
@@ -535,13 +547,8 @@ def sources(pipeline) -> dict:
 
 
 # ------------------------------------------------------------------ candidates
-def _library_keys(registry: Registry) -> tuple[set, set, dict]:
-    dois = {r["doi"] for r in registry.query("SELECT doi FROM papers WHERE doi IS NOT NULL")}
-    dois |= {r["doi"] for r in registry.query("SELECT doi FROM paper_dois")}
-    oa = {r["openalex_id"]: r["id"] for r in registry.query(
-        "SELECT id, openalex_id FROM papers WHERE openalex_id IS NOT NULL AND status!='ignored' AND trial=0")}
-    titles = {title_key(r["title"]): r["id"] for r in registry.query("SELECT id, title FROM papers WHERE title IS NOT NULL")}
-    return {d.lower() for d in dois if d}, set(oa), titles
+def _library_keys(registry: Registry):
+    return discovery.library_keys(registry)
 
 
 def _gap_matches(registry: Registry, text: str) -> list[int]:
@@ -555,7 +562,40 @@ def _gap_matches(registry: Registry, text: str) -> list[int]:
     return out
 
 
-def find_existing(registry: Registry, rec: dict):
+class CandidateTitles:
+    """Keep immutable titles in ID order for the duration of a tracking run."""
+
+    def __init__(self):
+        self.windows: dict[int | None, tuple[int, dict[int, str]]] = {}
+
+    def first(self, registry: Registry, year: int | None, key: str, pmid=None):
+        # Candidate IDs are AUTOINCREMENT. Include new candidates from this
+        # run or manual imports before the next fuzzy comparison.
+        high = registry.one("SELECT max(id) FROM track_candidates")[0] or 0
+        last, choices = self.windows.get(year, (0, {}))
+        if high < last:
+            last, choices = 0, {}
+        years = (year, (year or 0) - 1)
+        if high > last:
+            # Range-scan the appended rows without sorting an entire year again.
+            hint = " NOT INDEXED" if last else ""
+            rows = registry.query(
+                f"SELECT id,title_key FROM track_candidates{hint} WHERE id>? AND id<=? "
+                "AND (year IS ? OR year IS ?) ORDER BY id", (last, high, *years))
+            choices.update((r["id"], r["title_key"]) for r in rows)
+        if len(self.windows) >= 3 and year not in self.windows:
+            del self.windows[next(iter(self.windows))]
+        self.windows[year] = high, choices
+        # Preserve the first qualifying ID, even when a later match scores higher.
+        for title, _, cid in process.extract_iter(key, choices, scorer=fuzz.ratio, score_cutoff=95):
+            row = registry.one("SELECT * FROM track_candidates WHERE id=? AND title_key=? "
+                               "AND (year IS ? OR year IS ?)", (cid, title, *years))
+            if row and not (pmid and row["pmid"] and row["pmid"] != pmid):
+                return row
+        return None
+
+
+def find_existing(registry: Registry, rec: dict, *, titles: CandidateTitles | None = None):
     for d in [rec.get("doi"), *(rec.get("related_dois") or [])]:  # preprint and published version: one candidate
         if d:
             r = registry.one("SELECT * FROM track_candidates WHERE doi=?", (d,))
@@ -568,28 +608,30 @@ def find_existing(registry: Registry, rec: dict):
                 return r
     key = title_key(rec.get("title", ""))
     if len(key) >= 20:
-        r = registry.one("SELECT * FROM track_candidates WHERE title_key=?", (key,))
+        # A similar (or identical) title alone cannot merge different PubMed
+        # records. Exact DOIs and explicit preprint links were handled above.
+        pmid = rec.get("pmid") or None
+        r = registry.one("SELECT * FROM track_candidates WHERE title_key=? "
+                         "AND (? IS NULL OR pmid IS NULL OR pmid='' OR pmid=?) ORDER BY id LIMIT 1", (key, pmid, pmid))
         if r:
             return r
-        for r in registry.query("SELECT * FROM track_candidates WHERE year IS ? OR year IS ?",
-                                (rec.get("year"), (rec.get("year") or 0) - 1)):
-            if fuzz.ratio(key, r["title_key"]) >= 95:
-                return r
+        return (titles or CandidateTitles()).first(registry, rec.get("year"), key, pmid)
     return None
 
 
-def upsert(registry: Registry, rec: dict, watch_id: int, source: str, lib: tuple) -> tuple[int | None, bool]:
+def upsert(registry: Registry, rec: dict, watch_id: int, source: str, lib: tuple, *,
+           titles: CandidateTitles | None = None) -> tuple[int | None, bool]:
     """Store one record as a candidate (or add this watch/source as a reason). None if already in the library."""
-    dois, oa_ids, titles = lib
+    dois, oa_ids, library_titles = lib
     if any(d and d.lower() in dois for d in rec.get("related_dois") or []):
         return None, False  # a preprint whose published version is already in the library
     if (rec.get("doi") and rec["doi"].lower() in dois) or (rec.get("openalex_id") in oa_ids) \
-            or title_key(rec.get("title", "")) in titles or not rec.get("title"):
+            or title_key(rec.get("title", "")) in library_titles or not rec.get("title"):
         return None, False
     lib_refs = sorted(set(rec.get("references") or []) & oa_ids)
     gaps = _gap_matches(registry, f"{rec.get('title', '')} {rec.get('abstract', '')}")
     now = now_iso()
-    old = find_existing(registry, rec)
+    old = find_existing(registry, rec, titles=titles)
     with registry._lock, registry.conn:  # noqa: SLF001
         if old is None:
             cur = registry.conn.execute(
@@ -620,25 +662,7 @@ def upsert(registry: Registry, rec: dict, watch_id: int, source: str, lib: tuple
 
 def rescore(registry: Registry, ids: list[int] | None = None) -> None:
     """Free score: citing the library, followed authors, gaps, fields; plus the model's view if any."""
-    rows = registry.query("SELECT * FROM track_candidates" + (
-        f" WHERE id IN ({','.join('?' * len(ids))})" if ids else " WHERE status IN ('new','later','wanted')"), tuple(ids or ()))
-    kinds = {r["id"]: r["kind"] for r in registry.query("SELECT id, kind FROM track_watches")}
-    for c in rows:
-        hits = registry.query("SELECT DISTINCT watch_id FROM track_hits WHERE candidate_id=?", (c["id"],))
-        wk = [kinds.get(h["watch_id"]) for h in hits]
-        s = 3.0 * min(len(json.loads(c["lib_refs_json"])), 5)
-        s += 5.0 * wk.count("author") + 4.0 * len(json.loads(c["gaps_json"]))
-        nf = wk.count("field")  # broad: the first field counts, more fields add little
-        s += min(2.0 + 0.5 * (nf - 1), 3.5) if nf else 0
-        if c["pub_date"]:
-            try:
-                if (date.today() - date.fromisoformat(c["pub_date"][:10])).days <= 30:
-                    s += 1
-            except ValueError:
-                pass
-        if c["model_score"] is not None:
-            s += float(c["model_score"])
-        registry.execute("UPDATE track_candidates SET score=? WHERE id=?", (round(s, 2), c["id"]))
+    discovery.rescore(registry, ids, date.today())
 
 
 def _profile(registry: Registry) -> str:
@@ -689,60 +713,130 @@ def model_rank(llm, registry: Registry, top: int = 30, language="Chinese") -> in
 _run_lock = threading.Lock()
 
 
-def run(pipeline, force: bool = False) -> dict:
-    """One tracking round over every enabled watch and source. Safe to call repeatedly."""
+class _Round:
+    """One writer for candidate deduplication and source-specific checkpoints."""
+
+    def __init__(self, registry, settings_, today):
+        self.registry = registry
+        self.today = today
+        self.limit = settings_["per_query"]
+        self.lib = _library_keys(registry)
+        self.titles = CandidateTitles()
+        self.discovered = set()
+        self.touched = set()
+        self.errors = []
+        self.paused: dict[str, SourceUnavailable] = {}
+        self.interrupted = set()
+        self.supplemented = 0
+
+    def check(self, watch, name, source, last):
+        since = (date.fromisoformat(last) - timedelta(days=OVERLAP_DAYS) if last
+                 else self.today - timedelta(days=FIRST_LOOKBACK_DAYS))
+        failure = self.paused.get(name)
+        if failure is None:
+            try:
+                recs = source.fetch(self.registry, watch, since, self.limit)
+            except Exception as exc:  # noqa: BLE001 - a source cannot interrupt other providers
+                failure = exc
+                if isinstance(exc, SourceUnavailable):
+                    self.paused[name] = exc
+        if failure is not None:
+            if name == "pubmed" and isinstance(failure, SourceUnavailable) and failure.temporary:
+                self.interrupted.add(watch["id"])
+            msg = _safe_failure(failure)
+            self.errors.append(f"{SOURCE_NAMES[name]} · {watch['label']}: {msg}")
+            recovery.record_error(self.registry, watch["id"], name, msg)
+            return
+        added = 0
+        for rec in recs:
+            cid, new = upsert(self.registry, rec, watch["id"], name, self.lib, titles=self.titles)
+            if cid:
+                self.touched.add(cid)
+                if new:
+                    self.discovered.add(cid)
+                    added += 1
+        recovery.record_success(self.registry, watch, name, self.today, added)
+        if name == "europepmc":
+            self.supplemented += 1
+
+    def supplement(self, *, manual=False, force=False):
+        if not manual and (not self.interrupted or not recovery.automatic(self.registry)):
+            return
+        todo = [w for w in recovery.pending(self.registry, self.today, force=force)
+                if manual or w["id"] in self.interrupted]
+        if not todo:
+            return
+        src = EuropePMC(self.registry)
+        try:
+            for index, w in enumerate(todo):
+                if not manual and not recovery.automatic(self.registry):
+                    break
+                current = self.registry.one("SELECT query, enabled FROM track_watches WHERE id=?", (w["id"],))
+                if not current or not current["enabled"] or current["query"] != w["query"]:
+                    continue
+                recovery.publish(self.registry, source="europepmc", done=index, total=len(todo),
+                                 succeeded=self.supplemented, new=len(self.discovered))
+                self.check(w, "europepmc", src, recovery.checkpoint(w))
+        finally:
+            src.client.http.close()
+
+
+def run(pipeline, force: bool = False, *, retry_source: str = "") -> dict:
+    """Run a normal tracking pass or retry the failed watches for only one provider."""
     registry, config = pipeline.registry, pipeline.config
+    if retry_source and retry_source not in SOURCE_NAMES:
+        raise ValueError("Invalid tracking source")
     ensure_schema(registry)
     if not _run_lock.acquire(blocking=False):
         return {"ok": False, "message": "正在检查中"}
+    task = registry.activity.start("tracking", "/tracking")
+    outcome = "error"
     try:
-        try:
-            tax = pipeline.taxonomy()
-        except Exception:  # noqa: BLE001
-            tax = None
-        sync_watches(registry, tax)
-        sync_library(registry)
+        if retry_source:
+            # A newly created library may be retried before a full watch sync.
+            # Candidate scoring reads the gap tables without rebuilding watches.
+            from . import gaps
+
+            gaps.ensure_schema(registry)
+        else:
+            try:
+                tax = pipeline.taxonomy()
+            except Exception:  # noqa: BLE001
+                tax = None
+            sync_watches(registry, tax)
+            sync_library(registry)
         st = settings(config)
         today = date.today()
-        lib = _library_keys(registry)
-        discovered = set()
-        found_new, errors, touched = 0, [], []
-        srcs = sources(pipeline)  # once per run: bioRxiv reuses one download for every watch
-        for w in registry.query("SELECT * FROM track_watches WHERE enabled=1"):
-            for name, src in srcs.items():
-                if not src.supports(w["kind"]):
-                    continue
-                cur = registry.one("SELECT * FROM track_cursors WHERE watch_id=? AND source=?", (w["id"], name))
-                last = date.fromisoformat(cur["last_success"]) if cur and cur["last_success"] else None
-                if last == today and not force:
-                    continue
-                since = (last - timedelta(days=OVERLAP_DAYS)) if last else today - timedelta(days=FIRST_LOOKBACK_DAYS)
-                try:
-                    recs = src.fetch(registry, w, since, st["per_query"])
-                except Exception as exc:  # noqa: BLE001 - one source failing never stops the others
-                    msg = str(exc)[:300]
-                    errors.append(f"{SOURCE_NAMES.get(name, name)} · {w['label']}: {msg}")
-                    registry.execute(
-                        "INSERT INTO track_cursors(watch_id, source, last_run_at, last_error) VALUES (?,?,?,?) "
-                        "ON CONFLICT(watch_id, source) DO UPDATE SET last_run_at=excluded.last_run_at, last_error=excluded.last_error",
-                        (w["id"], name, now_iso(), msg))
-                    continue
-                n_new = 0
-                for rec in recs:
-                    cid, new = upsert(registry, rec, w["id"], name, lib)
-                    if cid:
-                        touched.append(cid)
-                        if new:
-                            discovered.add(cid)
-                        n_new += new
-                found_new += n_new
-                registry.execute(
-                    "INSERT INTO track_cursors(watch_id, source, last_success, last_run_at, last_error, last_found) "
-                    "VALUES (?,?,?,?,NULL,?) ON CONFLICT(watch_id, source) DO UPDATE SET last_success=excluded.last_success, "
-                    "last_run_at=excluded.last_run_at, last_error=NULL, last_found=excluded.last_found",
-                    (w["id"], name, today.isoformat(), now_iso(), n_new))
-        if touched:
-            rescore(registry, sorted(set(touched)))
+        batch = _Round(registry, st, today)
+        if retry_source != "europepmc":
+            srcs = sources(pipeline)  # bioRxiv reuses one download for every watch
+            if retry_source:
+                srcs = {retry_source: srcs[retry_source]}
+            watches = registry.query("SELECT * FROM track_watches WHERE enabled=1 ORDER BY id")
+            for index, w in enumerate(watches):
+                recovery.publish(registry, source=retry_source or "all", done=index, total=len(watches),
+                                 new=len(batch.discovered))
+                for name, src in srcs.items():
+                    if not src.supports(w["kind"]):
+                        continue
+                    cur = registry.one("SELECT * FROM track_cursors WHERE watch_id=? AND source=?", (w["id"], name))
+                    if retry_source and not (cur and cur["last_error"]):
+                        continue
+                    last = cur["last_success"] if cur else None
+                    if last == today.isoformat() and not (force or retry_source or cur["last_error"]):
+                        continue
+                    batch.check(w, name, src, last)
+        batch.supplement(manual=retry_source == "europepmc", force=force and retry_source == "europepmc")
+        touched = sorted(batch.touched)
+        for start in range(0, len(touched), 500):
+            rescore(registry, touched[start:start + 500])
+        discovered, errors = batch.discovered, batch.errors
+        found_new = len(discovered)
+        if retry_source:
+            # Partial runs do not reset the daily timer or trigger model calls.
+            outcome = "needs_review" if errors else "done"
+            return {"ok": True, "new": found_new, "ranked": 0, "errors": errors,
+                    "supplemented": batch.supplemented}
         ranked = 0
         if st["model_rank"] and st["model_top"] and config.model_ready():
             try:
@@ -767,8 +861,12 @@ def run(pipeline, force: bool = False) -> dict:
             log.warning("weekly digest failed: %s", exc)
         registry.log("info" if not errors else "warning",
                      f"Literature tracking: {found_new} new candidate(s)" + (f"; {len(errors)} error(s)" if errors else ""))
-        return {"ok": True, "new": found_new, "ranked": ranked, "errors": errors}
+        outcome = "needs_review" if errors else "done"
+        return {"ok": True, "new": found_new, "ranked": ranked, "errors": errors,
+                "supplemented": batch.supplemented}
     finally:
+        task.finish(outcome)
+        recovery.publish(registry)
         _run_lock.release()
 
 
@@ -889,6 +987,12 @@ def prune(registry: Registry, days: int = 90) -> None:
 def sync_library(registry: Registry) -> None:
     """Candidates that are now in the library (taken in, dragged in, imported elsewhere) become 'imported'."""
     ensure_schema(registry)
+    token = registry.change_token()
+    if token is not None and token == getattr(registry, "_tracking_sync", None):
+        return
+    if not registry.one("SELECT 1 FROM track_candidates WHERE status!='imported' LIMIT 1"):
+        registry._tracking_sync = token
+        return
     rows = registry.query(
         "SELECT c.id, p.id AS pid FROM track_candidates c JOIN papers p ON p.status!='ignored' AND "
         "((c.doi IS NOT NULL AND lower(p.doi)=c.doi) OR (c.openalex_id IS NOT NULL AND p.openalex_id=c.openalex_id)) "
@@ -896,9 +1000,14 @@ def sync_library(registry: Registry) -> None:
     rows += registry.query(
         "SELECT c.id, d.paper_id AS pid FROM track_candidates c JOIN paper_dois d ON lower(d.doi)=c.doi "
         "JOIN papers p ON p.id=d.paper_id AND p.status!='ignored' WHERE c.status!='imported'")
-    for r in rows:
-        registry.execute("UPDATE track_candidates SET status='imported', paper_id=?, decided_at=COALESCE(decided_at, ?) "
-                         "WHERE id=?", (r["pid"], now_iso(), r["id"]))
+    if not rows:
+        registry._tracking_sync = token
+        return
+    stamp = now_iso()
+    for start in range(0, len(rows), 256):
+        with registry.transaction() as db:
+            db.executemany("UPDATE track_candidates SET status='imported',paper_id=?,decided_at=COALESCE(decided_at,?) "
+                           "WHERE id=?", ((r["pid"], stamp, r["id"]) for r in rows[start:start + 256]))
 
 
 # ------------------------------------------------------------------ reading the list
@@ -918,20 +1027,32 @@ def _folded(registry: Registry) -> tuple[str, list]:
     return sql, params
 
 
-def folded_count(registry: Registry) -> int:
+def _origin_filter(origin: str) -> str:
+    if origin == "europepmc":
+        return "EXISTS (SELECT 1 FROM track_hits h WHERE h.candidate_id=c.id AND h.source='europepmc')"
+    if origin == "pmid":
+        return "c.pmid GLOB '[1-9]*' AND c.pmid NOT GLOB '*[^0-9]*'"
+    return ""
+
+
+def folded_count(registry: Registry, *, origin="") -> int:
     ensure_schema(registry)
     sql, params = _folded(registry)
+    if extra := _origin_filter(origin):
+        sql = f"({sql}) AND {extra}"
     return int(registry.one(f"SELECT count(*) AS n FROM track_candidates c WHERE {sql}", tuple(params))["n"])
 
 
 def candidates(registry: Registry, status: str = "new", limit: int = 200, lens: dict | None = None,
-               min_score: float | None = None, offset: int = 0, fold: bool = False) -> list[dict]:
+               min_score: float | None = None, offset: int = 0, fold: bool = False, origin: str = "") -> list[dict]:
     """Candidates of one tab. With an AI screening ``lens``, sorted by that lens's score (unscored last);
     ``min_score`` then keeps only candidates scored at least that high under the lens. ``fold`` leaves out
     old low-scoring ones nobody looked at (see ``_folded``)."""
     ensure_schema(registry)
     sync_library(registry)
     where, params = ("", []) if status == "all" else ("WHERE c.status=?", [status])
+    if extra := _origin_filter(origin):
+        where += (" AND " if where else "WHERE ") + extra
     if fold and status == "new":
         sql, extra = _folded(registry)
         where, params = f"{where} AND NOT ({sql})", [*params, *extra]
@@ -965,24 +1086,34 @@ def _candidate_rows(registry: Registry, ids):
 def _candidate_details(registry: Registry, rows) -> list[dict]:
     if not rows:
         return []
-    watch = {r["id"]: r for r in registry.query("SELECT * FROM track_watches")}
+    # Resolve only links present on this page. A large library can have millions of works,
+    # hundreds of thousands of references and many more trial papers than visible candidates.
+    keys = json.dumps([c["id"] for c in rows])
+    hits_by: dict[int, list] = {}
+    for hit in registry.query("""SELECT candidate_id,watch_id,source FROM track_hits
+            WHERE candidate_id IN (SELECT value FROM json_each(?)) ORDER BY found_at""", (keys,)):
+        hits_by.setdefault(hit["candidate_id"], []).append(hit)
+    wids = {r["watch_id"] for hits in hits_by.values() for r in hits}
+    watch = {r["id"]: r for r in registry.query("SELECT id,kind,ref,label FROM track_watches "
+        "WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(wids)),))}
+    all_refs = {c["id"]: json.loads(c["lib_refs_json"]) for c in rows}
+    library_refs = json.dumps(sorted({x for refs in all_refs.values() for x in refs}))
     lib_by_oa = {r["openalex_id"]: r for r in registry.query(
-        "SELECT id, openalex_id, first_author, year FROM papers WHERE openalex_id IS NOT NULL")}
-    in_trial = {r["id"] for r in registry.query("SELECT id FROM papers WHERE trial=1 AND status!='ignored'")}
+        "SELECT id,openalex_id,first_author,year FROM papers WHERE openalex_id IN (SELECT value FROM json_each(?))",
+        (library_refs,))}
+    in_trial = {r["id"] for r in registry.query(
+        "SELECT id FROM papers NOT INDEXED WHERE trial=1 AND status!='ignored' AND id IN (SELECT value FROM json_each(?))",
+        (json.dumps([c["paper_id"] for c in rows if c["paper_id"]]),))}
     gaps = {r["id"]: r for r in registry.query("SELECT g.id, g.text, q.title AS question, q.id AS qid FROM question_gaps g "
                                                "JOIN evidence_questions q ON q.id=g.question_id")}
-    hits_by: dict[int, list] = {}
-    if rows:  # one query for every candidate's hits instead of one per candidate
-        for h in registry.query(f"SELECT candidate_id, watch_id, source FROM track_hits WHERE candidate_id IN "
-                                f"({','.join('?' * len(rows))}) ORDER BY found_at", tuple(c["id"] for c in rows)):
-            hits_by.setdefault(h["candidate_id"], []).append(h)
     out = []
     for c in rows:
         d = dict(c)
         d["authors"] = json.loads(d.pop("authors_json"))
         d["oa_urls"] = json.loads(d.pop("oa_urls_json"))
         reasons = []
-        refs = [lib_by_oa[x] for x in json.loads(d.pop("lib_refs_json")) if x in lib_by_oa]
+        d.pop("lib_refs_json")
+        refs = [lib_by_oa[x] for x in all_refs[c["id"]] if x in lib_by_oa]
         if refs:
             reasons.append({"kind": "cites", "text": L("引用了你库里的"), "papers": refs[:6], "n": len(refs)})
         hits = hits_by.get(c["id"], [])
@@ -1006,15 +1137,61 @@ def _candidate_details(registry: Registry, rows) -> list[dict]:
     return out
 
 
-def counts(registry: Registry) -> dict:
+def counts(registry: Registry, *, origin="") -> dict:
     ensure_schema(registry)
-    return {r["status"]: r["n"] for r in registry.query("SELECT status, count(*) AS n FROM track_candidates GROUP BY status")}
+    clause = _origin_filter(origin)
+    where = f"WHERE {clause}" if clause else ""
+    rows = registry.query(f"SELECT status, count(*) AS n FROM track_candidates c {where} GROUP BY status")
+    return {r["status"]: r["n"] for r in rows}
 
 
 def badge(registry: Registry) -> int:
     ensure_schema(registry)
     r = registry.one("SELECT count(*) AS n FROM track_candidates WHERE status='new' AND score >= 5")
     return int(r["n"]) if r else 0
+
+
+_FAILURES = {
+    "cert": L("证书校验失败"), "tls": L("TLS 连接中断"), "dns": L("域名解析失败"),
+    "proxy": L("代理连接失败"), "limited": L("请求受限"), "denied": L("访问被拒绝"),
+    "timeout": L("连接超时"), "tags": L("不支持 PubMed 字段标签"),
+    "invalid": L("查询或响应格式异常"), "redirect": L("来源发生重定向"),
+    "server": L("来源服务异常"), "unavailable": L("来源暂时不可用"),
+}
+
+
+def _safe_failure(message) -> str:
+    """Store a category, never an old URL, API credential or watch query."""
+    detail = str(message or "").lower()
+    if detail in _FAILURES:
+        return detail
+    if "certificate" in detail or "cert_verify" in detail:
+        return "cert"
+    if "tls" in detail or "ssl" in detail:
+        return "tls"
+    if "dns" in detail or "getaddrinfo" in detail:
+        return "dns"
+    if "407" in detail or "proxy" in detail:
+        return "proxy"
+    if "429" in detail or "rate limit" in detail:
+        return "limited"
+    if "401" in detail or "403" in detail:
+        return "denied"
+    if "timeout" in detail or "timed out" in detail or "http 408" in detail:
+        return "timeout"
+    if "field tags" in detail:
+        return "tags"
+    if "redirect" in detail:
+        return "redirect"
+    if re.search(r"http 5\d\d", detail):
+        return "server"
+    if any(v in detail for v in ("invalid", "incomplete", "missing results", "http 400")):
+        return "invalid"
+    return "unavailable"
+
+
+def _failure_label(message):
+    return _FAILURES[_safe_failure(message)]
 
 
 def source_status(registry: Registry) -> list[dict]:
@@ -1024,7 +1201,17 @@ def source_status(registry: Registry) -> list[dict]:
         r = registry.one("SELECT min(last_success) AS oldest, max(last_success) AS newest, max(last_run_at) AS ran, "
                          "sum(last_error IS NOT NULL) AS errs, count(*) AS n FROM track_cursors c JOIN track_watches w "
                          "ON w.id=c.watch_id AND w.enabled=1 WHERE source=?", (name,))
-        out.append({"name": name, "label": label, "connected": True, **(dict(r) if r else {})})
+        if name == "europepmc" and not r["n"]:
+            continue
+        failures = {}
+        if r["errs"]:
+            for row in registry.query("SELECT last_error, count(*) AS n FROM track_cursors c "
+                                      "JOIN track_watches w ON w.id=c.watch_id AND w.enabled=1 "
+                                      "WHERE source=? AND last_error IS NOT NULL GROUP BY last_error", (name,)):
+                reason = _failure_label(row["last_error"])
+                failures[reason] = failures.get(reason, 0) + row["n"]
+        out.append({"name": name, "label": label, "connected": True, "failures": failures,
+                    **(dict(r) if r else {})})
     return out
 
 
@@ -1194,11 +1381,13 @@ def take_in_background(pipeline, cid: int, dest: str | None = None) -> dict:
     registry.execute("UPDATE track_candidates SET status='wanted', decided_at=? WHERE id=?", (now_iso(), cid))
 
     def work() -> None:
+        task = registry.activity.start("take", f"/tracking?candidate={cid}#cand-{cid}")
         try:
             res = take_in(pipeline, cid, dest)
         except Exception as exc:  # noqa: BLE001 - reported to the page, never raised in a thread
             log.warning("taking in candidate %s failed: %s", cid, exc)
             res = {"ok": False, "message": str(exc)[:300]}
+        task.finish("error" if not res["ok"] else "needs_review" if res.get("awaiting") else "done")
         with _taking_lock:
             _taking[cid] = {"running": False, **res}
 

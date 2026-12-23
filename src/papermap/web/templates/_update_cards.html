@@ -1,6 +1,6 @@
 {# One update card ("what does this paper change"). show: 'question' (inside a paper) or 'paper' (field / question pages). #}
 {% macro ucard(u, show='question', outcomes={}) %}
-<article class="ucard" data-soft="ucard-{{ u.id }}" data-ucard="{{ u.id }}" data-status="{{ u.status }}" data-outcome="{{ u.final_outcome }}">
+<article id="ucard-{{ u.id }}" class="ucard" data-soft="ucard-{{ u.id }}" data-ucard="{{ u.id }}" data-status="{{ u.status }}" data-outcome="{{ u.final_outcome }}">
   <div class="ucard-head">
     <span class="ucard-outcome" data-outcome="{{ u.final_outcome }}">{{ u.final_label }}</span>
     <span class="ucard-status" data-status="{{ u.status }}">{{ u.status_label }}</span>

@@ -15,6 +15,8 @@ import time
 lock = threading.Lock()
 cancelled = threading.Event()
 waiting = {}
+client_calls = {}
+capabilities = {}
 next_id = [1000]
 
 
@@ -45,12 +47,53 @@ def ask(sid, path):
     return waiting.pop(rid)[1]
 
 
+def client_call(sid, method, **args):
+    next_id[0] += 1
+    rid = next_id[0]
+    ev = threading.Event()
+    client_calls[rid] = [ev, None]
+    send({"id": rid, "method": method, "params": {"sessionId": sid, **args}})
+    assert ev.wait(10)
+    response = client_calls.pop(rid)[1]
+    return response.get("result") if "result" in response else {"failure": True}
+
+
+def host(sid, words):
+    if not capabilities.get("terminal"):
+        say(sid, "no host tools")
+        return
+    assert capabilities["fs"]["writeTextFile"] and capabilities["fs"]["readTextFile"]
+    assert client_call("unrelated", "fs/read_text_file", path="test.py").get("failure")
+    path = os.path.abspath("test.py")
+    if "FILE" in words:
+        response = client_call(sid, "fs/write_text_file", path=path, content="print('fixture output')\n")
+        if response.get("failure"):
+            say(sid, "write denied")
+            return
+        response = client_call(sid, "fs/read_text_file", path=path, line=1, limit=1)
+        say(sid, "read " + response.get("content", "denied"))
+    args = ["test.py"] if "FILE" in words else ["-c", "print('fixture output')"]
+    if "HOLD" in words:
+        args = ["-c", "import time,os;open('command.pid','w').write(str(os.getpid()));time.sleep(60)"]
+    response = client_call(sid, "terminal/create", command=sys.executable, args=args, cwd=os.getcwd())
+    if not response.get("terminalId"):
+        say(sid, "command denied")
+        return
+    key = response["terminalId"]
+    status = client_call(sid, "terminal/wait_for_exit", terminalId=key)
+    output = client_call(sid, "terminal/output", terminalId=key)
+    say(sid, "exit " + str(status.get("exitCode")) + " / " + output.get("output", ""))
+    client_call(sid, "terminal/release", terminalId=key)
+
+
 def prompt(rid, params):
     sid = params["sessionId"]
     text = params["prompt"][0]["text"]
     cancelled.clear()
     say(sid, "ECHO:" + text[:60].replace("\n", " ") + "\n")
     words = text.split("---")[-1].split()
+    if "HOST" in words:
+        host(sid, words)
     if "WRITE" in words:
         i = words.index("WRITE")
         name, body = words[i + 1], words[i + 2]
@@ -91,11 +134,15 @@ for line in sys.stdin:
     frame = json.loads(line)
     method = frame.get("method")
     if method is None:  # a reply to our permission request
+        if frame.get("id") in client_calls:
+            client_calls[frame["id"]][1] = frame
+            client_calls[frame["id"]][0].set()
         if frame.get("id") in waiting:
             waiting[frame["id"]][1] = (frame.get("result") or {}).get("outcome")
             waiting[frame["id"]][0].set()
         continue
     if method == "initialize":
+        capabilities = frame["params"]["clientCapabilities"]
         send({"id": frame["id"], "result": {"protocolVersion": 1, "agentInfo": {"name": "fake-agent"},
                                             "agentCapabilities": {}}})
     elif method == "session/new":

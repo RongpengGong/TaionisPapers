@@ -10,6 +10,7 @@ from pathlib import Path
 import pymupdf
 
 from .config import Config
+from . import pdf_tasks
 from .evidence import document_revision
 from .i18n import L
 from .llm import LLMClient
@@ -46,9 +47,7 @@ CREATE TABLE IF NOT EXISTS figure_history (
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        registry.conn.commit()
+    registry.ensure_schema(SCHEMA)
 
 
 def find(pdf: Path) -> list[dict]:
@@ -62,7 +61,7 @@ def find(pdf: Path) -> list[dict]:
         page_sizes = []
         for page in doc:
             per = {}
-            for b in page.get_text("dict").get("blocks", []):
+            for b in page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES).get("blocks", []):
                 if b.get("type") != 0:
                     continue
                 c: Counter = Counter()
@@ -204,9 +203,9 @@ FIGURE_ROWS = "SELECT f.*, s.signature AS revision FROM figures f JOIN figures_s
 STALE_FIGURE = "图表已更新，请刷新页面后重新打开。"
 
 
-def sync(registry: Registry, paper_id: int, pdf: Path) -> int:
+def sync(registry: Registry, paper_id: int, pdf: Path, *, revision: str | None = None) -> int:
     ensure_schema(registry)
-    revision = document_revision(pdf)
+    revision = revision or document_revision(pdf)
     state = registry.one("SELECT signature FROM figures_state WHERE paper_id=?", (paper_id,))
     if state and state["signature"] == revision:
         return 0
@@ -223,7 +222,9 @@ def sync(registry: Registry, paper_id: int, pdf: Path) -> int:
             if updated.rowcount:
                 return 0
 
-    figs = find(pdf)
+    figs = pdf_tasks.run(find, pdf)
+    if document_revision(pdf) != revision:  # warm any cold digest before taking the write lock
+        raise ValueError(STALE_FIGURE)
     with registry.transaction() as db:
         if document_revision(pdf) != revision:
             raise ValueError(STALE_FIGURE)

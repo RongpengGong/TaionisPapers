@@ -6,12 +6,16 @@ import json
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, TypeVar
 
+from . import native_core
+from .activity import ActivityBook
 from .extension_events import SCHEMA as EXTENSION_SCHEMA
+
+_Row = TypeVar("_Row")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS library_merges (
@@ -54,6 +58,11 @@ CREATE TABLE IF NOT EXISTS files (
     seen_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_files_path ON files(path);
+CREATE INDEX IF NOT EXISTS ix_files_paper ON files(paper_id);
+CREATE TABLE IF NOT EXISTS maintenance_revisions (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, sha256 TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS file_paths (
     file_id INTEGER NOT NULL REFERENCES files(id),
@@ -322,27 +331,85 @@ _LOCK_GUARDED = {c for cols in LOCK_COLUMNS.values() for c in cols} | {"meta_jso
 class Registry:
     """Thread-safe wrapper around a single SQLite connection."""
 
+    _rank_reader = None
+    _core = None
+
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._workers = set()
+        self.activity = ActivityBook()
         self._closing = False
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
+        self._open(readonly=False)
+        try:
+            self.initialize_schema()
+        except BaseException:
+            self.close()
+            raise
+
+    def _open(self, *, readonly: bool) -> None:
+        engine = native_core.engine()
+        if engine:
+            self._core = engine.Library(self.db_path, readonly)
+            self.conn = self._core.connection
+            return
+        path = self.db_path.resolve().as_uri() + "?mode=ro" if readonly else self.db_path
+        self.conn = sqlite3.connect(path, uri=readonly, check_same_thread=False, timeout=30)
         self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.initialize_schema()
+        if readonly:
+            self.conn.execute("PRAGMA query_only=ON")
+        else:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA foreign_keys=ON")
 
     def initialize_schema(self) -> None:
         """Set up tables and migrate columns after opening or restoring a database."""
+        self._close_rank_reader()
+        self._schemas = set()
+        self._counts_snapshot = None
+        if self._core:
+            self._core.invalidate()
+        self._tracking_sync = None
         self.conn.executescript(SCHEMA)
         self._migrate()
+        self.conn.executescript("""
+            CREATE INDEX IF NOT EXISTS ix_paper_collections_by_group ON paper_collections(collection_id,paper_id);
+            CREATE INDEX IF NOT EXISTS ix_evidence_by_paper ON evidence_entries(paper_id,question_id);
+            CREATE INDEX IF NOT EXISTS ix_annotations_paper ON annotations(paper_id,page,id);
+            CREATE INDEX IF NOT EXISTS ix_events_paper ON events(paper_id,id);
+            CREATE INDEX IF NOT EXISTS ix_jobs_paper ON jobs(paper_id,updated_at);
+            CREATE INDEX IF NOT EXISTS ix_jobs_updated ON jobs(updated_at);
+            CREATE INDEX IF NOT EXISTS ix_jobs_status ON jobs(status);
+            CREATE INDEX IF NOT EXISTS ix_papers_updated ON papers(updated_at);
+            CREATE INDEX IF NOT EXISTS ix_papers_review ON papers(status) WHERE needs_review=1;
+            CREATE INDEX IF NOT EXISTS ix_papers_filter
+                ON papers(trial,status,read_status,starred,doi,title,authors_json,journal,first_author,tags_json);
+            CREATE INDEX IF NOT EXISTS ix_papers_library ON papers(trial,status,read_status,starred);
+            CREATE INDEX IF NOT EXISTS ix_papers_browse ON papers(trial);
+            CREATE INDEX IF NOT EXISTS ix_papers_active_browse ON papers(trial) WHERE status!='ignored';
+            CREATE INDEX IF NOT EXISTS ix_papers_active_starred ON papers(trial) WHERE starred=1 AND status!='ignored';
+            CREATE INDEX IF NOT EXISTS ix_papers_starred ON papers(status,read_status) WHERE starred=1;
+            CREATE INDEX IF NOT EXISTS ix_papers_created ON papers(created_at,status,trial);
+            CREATE INDEX IF NOT EXISTS ix_papers_reading ON papers(reading_at) WHERE reading_at IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS ix_papers_finished ON papers(read_at) WHERE read_at IS NOT NULL;
+        """)
         self.conn.executescript(EXTENSION_SCHEMA)
         self.conn.commit()
 
-    def _migrate(self) -> None:
-        for table, cols in MIGRATIONS.items():
+    def ensure_schema(self, script: str, additions: dict[str, dict[str, str]] | None = None) -> None:
+        """Static optional tables are initialized once per database, including after a restore."""
+        with self._lock:
+            if script in self._schemas:
+                return
+            self.conn.executescript(script)
+            if additions:
+                self._migrate(additions)
+                self.conn.commit()
+            self._schemas.add(script)
+
+    def _migrate(self, migrations=MIGRATIONS) -> None:
+        for table, cols in migrations.items():
             have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             for col, decl in cols.items():
                 if col not in have:
@@ -362,8 +429,33 @@ class Registry:
                 return False
             worker = threading.Thread(target=run, daemon=True, name=name)
             self._workers.add(worker)
-            worker.start()
+            try:
+                worker.start()
+            except BaseException:
+                self._workers.discard(worker)
+                raise
             return True
+
+    def ranking_reader(self):
+        """A separate WAL snapshot must not hide our own uncommitted changes."""
+        from . import ranking
+
+        with self._lock:
+            if self._closing or self.conn.in_transaction:
+                return None
+            if self._rank_reader is None:
+                # Use the file SQLite opened, even if a relative path was
+                # given and the application has changed directory since.
+                path = self.conn.execute("PRAGMA database_list").fetchone()[2]
+                if not path:  # in-memory or temporary library
+                    return None
+                self._rank_reader = ranking.Reader(Path(path))
+            return self._rank_reader
+
+    def _close_rank_reader(self) -> None:
+        if self._rank_reader is not None:
+            self._rank_reader.close()
+            self._rank_reader = None
 
     def close(self) -> None:
         with self._lock:
@@ -373,32 +465,94 @@ class Registry:
             if worker is not threading.current_thread():
                 worker.join()
         with self._lock:
-            self.conn.close()
+            self._close_rank_reader()
+            if self._core:
+                self._core.close()
+            else:
+                self.conn.close()
 
     # -- low level ---------------------------------------------------------
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """Serialize short read-modify-write operations across connections."""
-        with self._lock, self.conn:
-            self.conn.execute("BEGIN IMMEDIATE")
-            yield self.conn
+        with self._lock:
+            if self._core:
+                self._core.begin()
+                try:
+                    yield self.conn
+                except BaseException:
+                    self._core.finish(False)
+                    raise
+                else:
+                    self._core.finish(True)
+            else:
+                self.conn.execute("BEGIN IMMEDIATE")
+                with self.conn:
+                    yield self.conn
 
     def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:
         with self._lock:
-            cur = self.conn.execute(sql, params)
-            self.conn.commit()
-            return cur
+            if self._core:
+                return self._core.execute(sql, params)
+            if self.conn.in_transaction:
+                return self.conn.execute(sql, params)
+            with self.conn:
+                return self.conn.execute(sql, params)
 
     def query(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
         with self._lock:
+            if self._core:
+                return self._core.query(sql, params, False)
             return self.conn.execute(sql, params).fetchall()
+
+    def query_mapped(self, sql: str, params: tuple, transform: Callable[[sqlite3.Row], _Row]) -> list[_Row]:
+        """Discard large values row by row. Keep transforms short and free of I/O."""
+        with self._lock:
+            if self._core:
+                return self._core.mapped(sql, params, transform)
+            with closing(self.conn.execute(sql, params)) as cursor:
+                return [transform(row) for row in cursor]
 
     def one(self, sql: str, params: tuple | dict = ()) -> sqlite3.Row | None:
         with self._lock:
+            if self._core:
+                return self._core.query(sql, params, True)
             return self.conn.execute(sql, params).fetchone()
+
+    def change_token(self) -> tuple[int, int] | None:
+        """Invalidate local snapshots on changes here, on other connections or during writes."""
+        with self._lock:
+            if self._core:
+                return self._core.change_token()
+            if self.conn.in_transaction:
+                return None
+            return self.conn.total_changes, self.conn.execute("PRAGMA data_version").fetchone()[0]
+
+    def library_counts(self) -> tuple[sqlite3.Row, ...]:
+        """One small summary shared by the library, filters and sidebar.
+
+        Changes on this connection invalidate it via total_changes, writes from
+        another connection via data_version. Never publish uncommitted counts.
+        """
+        with self._lock:
+            if self._core:
+                return self._core.library_counts()
+            key = self.change_token()
+            cached = getattr(self, "_counts_snapshot", None)
+            if key is not None and cached and cached[0] == key:
+                return cached[1]
+            rows = tuple(self.conn.execute(
+                "SELECT trial,status,read_status,count(*) AS n,sum(starred) AS starred "
+                "FROM papers GROUP BY trial,status,read_status"))
+            if key is not None:
+                self._counts_snapshot = key, rows
+            return rows
 
     def merge_duplicate_paper(self, paper_id: int, existing_id: int) -> None:
         """Move a confirmed duplicate's files and evidence to the existing paper together."""
+        from . import search
+
+        search.ensure_schema(self)
         with self._lock, self.conn:
             # Two records for the same PDF may have different personal notes on the same passage.
             # Keep both entries (and their IDs); new captures still deduplicate against the original.
@@ -418,6 +572,7 @@ class Registry:
                 self.conn.execute("DELETE FROM gap_hits WHERE paper_id=?", (paper_id,))
             if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='question_gaps'").fetchone():
                 self.conn.execute("UPDATE question_gaps SET closed_by=? WHERE closed_by=?", (existing_id, paper_id))
+            search.drop_in_transaction(self.conn, paper_id)
             self.conn.execute("DELETE FROM papers WHERE id=?", (paper_id,))
 
     # -- events ------------------------------------------------------------
@@ -762,8 +917,10 @@ class Registry:
             " WHERE pc.collection_id=c.id AND p.status != 'ignored') AS n "
             "FROM collections c ORDER BY c.sort_order, c.name COLLATE NOCASE")
 
-    def collection_tree(self) -> list[dict]:
-        rows = [dict(r) for r in self.collections()]
+    def collection_tree(self, *, counts: bool = True) -> list[dict]:
+        source = self.collections() if counts else self.query(
+            "SELECT id, name, parent_id FROM collections ORDER BY sort_order, name COLLATE NOCASE")
+        rows = [dict(r) for r in source]
         by_parent: dict[int | None, list[dict]] = {}
         for r in rows:
             by_parent.setdefault(r["parent_id"], []).append(r)

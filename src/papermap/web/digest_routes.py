@@ -6,14 +6,19 @@ from fastapi.responses import HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from .. import digest
+from .paper_list import PAGE_SIZE
 
 
 def mount_digest(app, config, registry, pipeline, render, json_body, md_html, tr):
     digest.ensure_schema(registry)
 
-    def today_done():
+    def today_done(*, defer=False):
         if not digest.settings(config)["daily"]:
             return None
+        # A note may have been edited outside PaperMap. Beyond one page of
+        # papers, scan the filesystem only when the activity tab is opened.
+        if defer and registry.one("SELECT 1 FROM papers LIMIT 1 OFFSET ?", (PAGE_SIZE,)):
+            return {"deferred": True}
         try:
             return digest.today(config, registry)
         except Exception:  # noqa: BLE001 - never break the home page

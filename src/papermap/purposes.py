@@ -29,8 +29,7 @@ CREATE INDEX IF NOT EXISTS idx_paper_purposes_tag ON paper_purposes(tag);
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
+    registry.ensure_schema(SCHEMA)
 
 
 def clean(tag: str) -> str:

@@ -37,6 +37,10 @@ def test_catalog_refresh_skips_history_and_archive_skips_catalog(config, registr
             patch.setattr(chat, "model_choices", unexpected)
             archive = browser.get(endpoint, params={**params, "part": "archive"}).json()
             assert archive == {"ok": True, "archive": full["archive"]}
+            history = browser.get(endpoint, params={**params, "part": "history"}).json()
+            assert history == {k: v for k, v in full.items() if k != "models"}
 
     assert browser.get("/api/paper/99999/chat?part=models").status_code == 404
     assert browser.get("/api/page-chat?key=invalid&part=models").status_code == 400
+    assert browser.get("/api/paper/99999/chat?part=history").status_code == 404
+    assert browser.get("/api/page-chat?key=invalid&part=history").status_code == 400

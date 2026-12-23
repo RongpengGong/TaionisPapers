@@ -30,12 +30,13 @@ MAX_UPLOAD = 64 * 1024 * 1024
 # shutdown, plugins, the loopback MCP and import APIs, and actions on this computer's own files.
 DENIED = re.compile(r"""^/(
     settings | api/settings | api/accounts | api/llm | api/app\b | api/appearance
-  | api/backup | api/update | api/updates | shutdown
+  | study | api/study | backup/portable | api/backup | api/update | api/updates | shutdown
   | api/extensions | extensions | plugins | api/plugins | mcp
   | api/import | import | bulk | api/demo | zotero | api/zotero | events/stream
-  | paper/[0-9]+/reveal | paper/[0-9]+/replace-pdf | paper/[0-9]+/attach-pdf | paper/[0-9]+/recard | api/status/fix | api/trial/batch
-  | api/skills/install | api/knowledge
-  | workbench | api/workbench | api/tracking/lenses | api/tracking/screen
+  | paper/[0-9]+/reveal | paper/[0-9]+/replace-pdf | paper/[0-9]+/attach-pdf | paper/[0-9]+/recard | api/status/fix | api/status/storage | api/activity | api/trial/batch
+  | api/skills/install | api/knowledge | memory | api/memory
+  | api/models/excluded | workbench | api/workbench | api/tracking/lenses | api/tracking/screen
+  | api/tracking/connection | api/tracking/recovery | tracking/brief | api/tracking/brief
   | api/assistant/sheet/[0-9]+/(run|undo|cancel) | api/assistant/saved | api/assistant/rules
   | awaiting | api/awaiting | api/evidence/(find|keep|suggest)
 )(/|$|\?|\.)""", re.X)

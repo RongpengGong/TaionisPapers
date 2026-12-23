@@ -118,3 +118,71 @@ def test_filter_counts_follow_group_query_and_zero_results(config, registry):
     assert 'data-list-total="0"' in html and 'value="done" selected' in html
     assert "★ 星标 (0)" in html and "已读 (0)" in html
     assert "全部 (2)" in web.get("/papers/list?status=ignored").text
+
+
+def test_jump_to_index_and_selection_share_the_exact_filter(config, registry):
+    web = client(config, registry)
+    populate(registry, PAGE_SIZE * 8 + 5)
+    registry.execute("UPDATE papers SET starred=1 WHERE id % 2 = 1")
+    registry.execute("UPDATE papers SET trial=1 WHERE id % 5 = 0")
+    registry.execute("UPDATE papers SET status='ignored' WHERE id % 11 = 0")
+    options = dict(q="number", status="starred")
+    visible = [i for i in range(PAGE_SIZE * 8 + 5, 0, -1) if i % 2 and i % 5 and i % 11]
+    for start in (0, PAGE_SIZE + 13, len(visible) - 6, len(visible), len(visible) * 2):
+        result = web.get("/papers/list", params=dict(options, start=start))
+        assert result.status_code == 200 and ids(result.text) == visible[start:start + PAGE_SIZE]
+    near = PAGE_SIZE + 11
+    focused = web.get("/papers/list", params=dict(options, focus=visible[near])).text
+    assert f'data-start="{near}"' in focused and ids(focused) == visible[near:near + PAGE_SIZE]
+    for first, last in ((visible[2], visible[-3]), (visible[-3], visible[2])):
+        result = web.get("/papers/selection", params=dict(options, first=first, last=last))
+        assert result.json() == list(map(str, visible[2:-2]))
+    for missing in (2, 5, 11, 99999):
+        assert web.get("/papers/selection", params=dict(options, first=missing, last=visible[0])).json() == []
+    assert web.get("/papers/list?start=10&after=30").status_code == 400
+    assert web.get("/papers/list?start=-1").status_code == 400
+    assert web.get("/papers/list?start=9223372036854775808").status_code == 400
+    assert web.get("/papers/selection?first=0&last=2").status_code == 400
+    assert web.get("/papers/selection?first=3&last=9223372036854775808").status_code == 400
+
+
+def test_workspaces_are_scoped_to_library_and_pdf_version(config, registry):
+    web = client(config, registry)
+    pdf = config.data_dir / "reader.pdf"
+    pdf.write_bytes(b"fixture-1")
+    pid = registry.create_paper(title="Reader", status="new")
+    registry.upsert_file("rev1", str(pdf), pdf.stat().st_size, pdf.stat().st_mtime, pid)
+    html = web.get("/", params={"id": pid}).text
+    assert re.search(r'data-workspace="[a-f0-9]{20}"', html)
+    assert 'data-sidebar-switch' in html and 'data-paper-details' in html
+    assert '/static/virtual-list.js' in html and '/static/reading-workspace.js' in html
+    key = re.search(r'data-reader-key="([a-f0-9]{24})"', html)[1]
+    pdf.write_bytes(b"fixture-2-replaced")
+    assert key not in web.get(f"/paper/{pid}/panel").text
+
+
+def test_large_selection_export_preserves_duplicates_order_and_scope(config, registry, monkeypatch):
+    from .test_web import _token
+
+    web = client(config, registry)
+    populate(registry, 1207)
+    csrf = _token(web)
+    requested = [1207, 1, 1207, 5000] + list(range(2, 1207))
+    response = web.get("/export.bib", params={"ids": ",".join(map(str, requested))})
+    assert response.status_code == 200 and response.text.count("@article{") == 1208
+    assert web.post("/export.bib", json={"ids": requested}).status_code == 403
+    for bad in ([], "3", [None], [0], [1, True], [2**63]):
+        assert web.post("/export.bib", json={"ids": bad, "csrf": csrf}).status_code == 400
+    statements, query = [], registry.query
+
+    def trace(sql, *args):
+        if "meta_json" in sql:
+            statements.append(sql)
+        return query(sql, *args)
+
+    monkeypatch.setattr(registry, "query", trace)
+    result = web.post("/export.bib", json={"ids": requested, "csrf": csrf})
+    assert result.content == response.content and len(statements) == 3
+    ris = web.post("/export.ris", json={"ids": requested, "csrf": csrf})
+    assert re.findall(r"^TI  - Article number (\d+)", ris.text, re.M) == [str(i) for i in requested if i != 5000]
+    assert len(statements) == 6

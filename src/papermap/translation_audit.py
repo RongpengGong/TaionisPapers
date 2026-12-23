@@ -22,17 +22,13 @@ CREATE TABLE IF NOT EXISTS translation_audits (
     signature TEXT NOT NULL, pages_json TEXT NOT NULL DEFAULT '[]', error TEXT NOT NULL DEFAULT '',
     checked_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ix_audits_flagged ON translation_audits(paper_id) WHERE pages_json!='[]';
 """
 _RUN = threading.Lock()
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        cols = {r[1] for r in registry.conn.execute("PRAGMA table_info(translation_audits)")}
-        if "dismissed_sig" not in cols:  # "checked, leave it": hidden until the translation or PDF changes
-            registry.conn.execute("ALTER TABLE translation_audits ADD COLUMN dismissed_sig TEXT")
-            registry.conn.commit()
+    registry.ensure_schema(SCHEMA, {"translation_audits": {"dismissed_sig": "TEXT", "file_stamp": "TEXT"}})
 
 
 def _signature(content: bytes, revision: str) -> str:
@@ -41,8 +37,7 @@ def _signature(content: bytes, revision: str) -> str:
 
 def check_paper(pipeline, paper_id: int, force: bool = False) -> list[int] | None:
     """Pages that may be missing from this paper's translation; None when it has no translation."""
-    from . import ocr, translate
-    from .evidence import document_revision
+    from . import ocr, pdf_tasks, revision_cache, translate
 
     reg = pipeline.registry
     ensure_schema(reg)
@@ -54,11 +49,19 @@ def check_paper(pipeline, paper_id: int, force: bool = False) -> list[int] | Non
     if not path.exists() or not pdf.exists():
         reg.execute("DELETE FROM translation_audits WHERE paper_id=?", (paper_id,))
         return None
-    content = path.read_bytes()
-    revision = document_revision(pdf)
-    sig = _signature(content, revision)
+    revision = revision_cache.revision(reg, paper_id, pdf, force=force)
+    stamp = revision_cache.fingerprint(path, passive=not force)
+    key = f"{CHECKER}:{revision}:{stamp}" if stamp else None
     old = reg.one("SELECT * FROM translation_audits WHERE paper_id=?", (paper_id,))
-    if old and old["signature"] == sig and not force:
+    reuse = old and not force and old["error"] in ("", "revision")
+    if reuse and key and old["file_stamp"] == key:
+        return json.loads(old["pages_json"])
+    content = path.read_bytes()
+    sig = _signature(content, revision)
+    if reuse and old["signature"] == sig:
+        if key and revision_cache.fingerprint(path, passive=not force) == stamp:
+            reg.execute("UPDATE translation_audits SET file_stamp=? WHERE paper_id=? AND signature=?",
+                        (key, paper_id, sig))
         return json.loads(old["pages_json"])
     pages: list[int] = []
     error = ""
@@ -67,11 +70,18 @@ def check_paper(pipeline, paper_id: int, force: bool = False) -> list[int] | Non
         if saved.get("revision") and saved["revision"] != revision:
             error = "revision"  # the PDF changed since translating; the reader already says so
         else:
-            pages = translate.saved_translation_gaps(pdf, saved["paragraphs"], ocr.cache_for(pdf, pipeline.config.data_dir))
+            pages = pdf_tasks.run(translate.saved_translation_gaps, pdf, saved["paragraphs"],
+                                  ocr.cache_for(pdf, pipeline.config.data_dir, revision=revision))
     except Exception as exc:  # noqa: BLE001 - one odd file must not stop the sweep
         error = f"{type(exc).__name__}: {exc}"[:300]
-    reg.execute("INSERT OR REPLACE INTO translation_audits(paper_id, signature, pages_json, error, checked_at) "
-                "VALUES (?,?,?,?,?)", (paper_id, sig, json.dumps(pages), error, now_iso()))
+    if ((stamp and revision_cache.fingerprint(path, passive=not force) != stamp)
+            or revision_cache.revision(reg, paper_id, pdf) != revision):
+        raise OSError("translation or PDF changed during audit")
+    reg.execute("INSERT INTO translation_audits(paper_id, signature, pages_json, error, checked_at, file_stamp) "
+                "VALUES (?,?,?,?,?,?) ON CONFLICT(paper_id) DO UPDATE SET signature=excluded.signature, "
+                "pages_json=excluded.pages_json, error=excluded.error, checked_at=excluded.checked_at, "
+                "file_stamp=excluded.file_stamp, dismissed_sig=CASE WHEN signature=excluded.signature "
+                "THEN dismissed_sig ELSE NULL END", (paper_id, sig, json.dumps(pages), error, now_iso(), key))
     return pages
 
 
@@ -81,14 +91,28 @@ def audit_library(pipeline) -> int:
         return 0
     try:
         ensure_schema(pipeline.registry)
-        flagged = 0
-        for r in pipeline.registry.query("SELECT id FROM papers WHERE status='done' AND kb_path IS NOT NULL"):
-            try:
-                pages = check_paper(pipeline, r["id"])
-            except Exception as exc:  # noqa: BLE001
-                log.info("translation audit skipped paper %s: %s", r["id"], exc)
-                continue
-            flagged += bool(pages)
+        reg = pipeline.registry
+        flagged, cursor = 0, 0
+        while not reg._closing:
+            batch = reg.query("SELECT p.id,p.kb_path,a.paper_id AS audited FROM papers p "
+                              "LEFT JOIN translation_audits a ON p.id=a.paper_id "
+                              "WHERE p.id>? AND p.status='done' AND p.kb_path IS NOT NULL ORDER BY p.id LIMIT 256",
+                              (cursor,))
+            if not batch:
+                break
+            for r in batch:
+                if reg._closing:
+                    return flagged
+                cursor = r["id"]
+                try:
+                    path = pipeline.config.knowledge_dir / r["kb_path"]
+                    if not r["audited"] and not path.with_suffix(".translation.json").exists():
+                        continue
+                    pages = check_paper(pipeline, cursor)
+                except Exception as exc:  # noqa: BLE001
+                    log.info("translation audit skipped paper %s: %s", cursor, exc)
+                    continue
+                flagged += bool(pages)
         return flagged
     finally:
         _RUN.release()
@@ -120,4 +144,9 @@ def dismiss(registry: Registry, paper_ids: list[int] | None = None) -> int:
 
 
 def flagged_count(registry: Registry) -> int:
-    return len(flagged(registry))
+    if not registry.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='translation_audits'"):
+        return 0
+    ensure_schema(registry)
+    return registry.one("SELECT count(*) FROM translation_audits a JOIN papers p ON p.id=a.paper_id "
+                        "WHERE a.pages_json!='[]' AND p.status='done' "
+                        "AND (a.dismissed_sig IS NULL OR a.dismissed_sig!=a.signature)")[0]

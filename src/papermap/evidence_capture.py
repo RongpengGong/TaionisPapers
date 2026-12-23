@@ -82,9 +82,19 @@ def _pages(value) -> list[int]:
     return found[:MAX_PAGES]
 
 
-def _place(doc, quote: str, pages: list[int]):
+def _source(doc, number, pages):
+    """Reuse the same page text and glyph positions across claims in a request."""
+    if number not in pages:
+        page = doc[number - 1]
+        text = page.get_textpage(flags=pymupdf.TEXTFLAGS_WORDS)
+        pages[number] = (page.get_text("text", textpage=text)[:MAX_PAGE_CHARS],
+                         updates.prepare_words(page.get_text("words", textpage=text)))
+    return pages[number]
+
+
+def _place(sources, quote, pages):
     for p in pages:
-        if p <= len(doc) and (rects := updates.locate(doc[p - 1], quote)):
+        if p in sources and (rects := updates.match_quote(sources[p][1], quote)):
             return p, rects
     return None
 
@@ -93,7 +103,7 @@ def find(registry, llm, pdf_of, items) -> list[dict]:
     """For every {paper, pages, claim}: the verbatim passages behind it. ``pdf_of`` maps a paper id to its PDF or None."""
     if not isinstance(items, list) or not 0 < len(items) <= MAX_ITEMS:
         raise ValueError("没有可以查找的引用。")
-    docs, work = {}, []
+    docs, sources, work = {}, {}, []
     try:
         for it in items:
             if not isinstance(it, dict) or type(it.get("paper")) is not int:
@@ -103,8 +113,9 @@ def find(registry, llm, pdf_of, items) -> list[dict]:
             if pid not in docs:
                 path = pdf_of(pid) if row is not None and row["status"] != "ignored" else None
                 docs[pid] = pymupdf.open(path) if path else None
+                sources[pid] = {}
             doc = docs[pid]
-            text = {p: doc[p - 1].get_text("text")[:MAX_PAGE_CHARS] for p in pages if p <= len(doc)} if doc else {}
+            text = {p: _source(doc, p, sources[pid])[0] for p in pages if p <= len(doc)} if doc else {}
             label = f"{row['first_author'] or '?'} {row['year'] or ''}".strip() if row is not None else "?"
             problem = "" if any(len(t.strip()) > 40 for t in text.values()) else \
                 "这篇论文现在没有 PDF。" if not doc else "这篇论文没有这一页。" if not text else "这一页没有可选的文字，可能是扫描页。"
@@ -114,7 +125,7 @@ def find(registry, llm, pdf_of, items) -> list[dict]:
         def take(w, quotes):
             for q in quotes:
                 q = _squash(str(q))
-                if len(q) <= 3000 and (at := _place(docs[w["paper"]], q, list(w["text"]))) and q not in [x["quote"] for x in w["quotes"]]:
+                if len(q) <= 3000 and (at := _place(sources[w["paper"]], q, list(w["text"]))) and q not in [x["quote"] for x in w["quotes"]]:
                     w["quotes"].append(dict(quote=q, page=at[0], saved=_saved(registry, w["paper"], q)))
 
         for w in work:  # the answer may already quote the paper
@@ -185,7 +196,7 @@ def keep(registry, pdf_of, question_id, title, items) -> dict:
         raise ValueError("这个研究问题已不存在。")
     if not question_id:
         title = evidence.valid_text(title, "研究问题", 300)
-    ready = []
+    ready, checked = [], {}
     for it in items:
         if not isinstance(it, dict) or type(it.get("paper")) is not int or not 0 < it["paper"] < 2**63:
             raise ValueError("找不到这篇论文。")
@@ -195,12 +206,19 @@ def keep(registry, pdf_of, question_id, title, items) -> dict:
             raise ValueError("这篇论文现在没有 PDF。")
         quote = evidence.valid_text(it.get("quote"), "摘录", 3000)
         stance, _ = evidence.valid_note(it.get("stance", "pending"), "")
-        with pymupdf.open(path) as doc:
-            at = _place(doc, quote, _pages([it.get("page")]))
-        if at is None:
+        page = _pages([it.get("page")])[0]
+        revision = evidence.document_revision(path)
+        key = (path, revision, page)
+        if key not in checked:
+            with pymupdf.open(path) as doc:
+                checked[key] = updates.prepare_words(doc[page-1].get_text("words")) if page <= len(doc) else None
+        rects = checked[key] and updates.match_quote(checked[key], quote)
+        if not rects:
             raise ValueError("在 PDF 的这一页没有找到这句原文，请重新查找。")
-        ready.append((it["paper"], at[0] - 1, evidence.document_revision(path), at[1], quote, "native", stance, "",
+        ready.append((it["paper"], page - 1, revision, rects, quote, "native", stance, "",
                       evidence.valid_dimension(it.get("dimension", "general"))))
+    if any(evidence.document_revision(path) != rev for path, rev, _ in checked):
+        raise ValueError("PDF 已经改变，请重新核对原文。")
     qid = question_id or evidence.create_question(registry, title)
     made = [evidence.add_entry(registry, qid, "", *row) for row in ready]
     return dict(question_id=qid, question=registry.one("SELECT title FROM evidence_questions WHERE id=?", (qid,))["title"],

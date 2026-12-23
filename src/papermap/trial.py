@@ -11,7 +11,6 @@ inbox folder bring it back.
 """
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 from .registry import Registry, now_iso
@@ -143,7 +142,7 @@ def keep(pipeline, paper_id: int, *, wait: bool = False, collection: int | None 
     if wait:
         _finish_keep(pipeline, paper_id)
     else:
-        threading.Thread(target=_finish_keep, args=(pipeline, paper_id), daemon=True).start()
+        reg.start_worker(lambda: _finish_keep(pipeline, paper_id), "trial-keep")
     return {"ok": True, "classifying": row["status"] == "done"}
 
 
@@ -227,5 +226,5 @@ def batch(pipeline, ids: list[int], action: str) -> dict:
         def finish():
             for pid in done:
                 _finish_keep(pipeline, pid)
-        threading.Thread(target=finish, daemon=True).start()
+        pipeline.registry.start_worker(finish, "trial-keep-batch")
     return {"ok": True, "done": done, "failed": failed}

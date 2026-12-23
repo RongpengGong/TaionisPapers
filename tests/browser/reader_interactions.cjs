@@ -13,7 +13,8 @@ async function check(browser) {
     contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"/>'
   }));
   const ids = ["reader_ocr", "page_total", "zoom_label", "zoom_in", "zoom_out", "zoom_fit", "toggle_side",
-    "evidence_location_close", "toc", "search_results", "ann_count", "ann_list", "tr_save", "tr_copy",
+    "evidence_location_close", "toc", "search_results", "search_nav", "search_range", "search_count", "search_window",
+    "search_prev", "search_next", "search_back", "search_more", "ann_count", "ann_list", "tr_save", "tr_copy",
     "tr_close", "tr_model", "tr_text", "tr_popup"];
   await page.setContent(`<!doctype html><base href="https://reader.invalid/">
     <body data-csrf="test"><div id="reader" data-paper="42" data-start=""></div>
@@ -30,7 +31,7 @@ async function check(browser) {
     // Ignore abort to exercise the stale-result guard as well as cancellation.
     window.fetch = async url => {
       let body = {};
-      if (url.endsWith("/info")) body = {
+      if (url.split("?")[0].endsWith("/info")) body = {
         pages: Array.from({length:250}, () => ({w:600,h:800})), revision:"test", annotations:[], toc:[]
       };
       if (url.includes("/words")) {
@@ -112,6 +113,58 @@ async function check(browser) {
     const indicator = byId("page_no");
     indicator.focus(); indicator.value = "999"; indicator.dispatchEvent(new Event("change"));
     out.clamped = no();
+
+    // Fragmented NDJSON, late frames and navigation across the old 300-hit boundary.
+    const streams = {};
+    window.fetch = ((original) => (url, opts) => {
+      if (!url.includes("/search?")) return original(url, opts);
+      const q = url.split("=")[1];
+      if (opts.headers.Accept !== "application/x-ndjson") throw Error("not streaming");
+      const source = new ReadableStream({start(controller) {
+        streams[q] = {
+          signal: opts.signal,
+          emit(frame) {
+            const b = new TextEncoder().encode(JSON.stringify(frame) + "\n");
+            for (let i=0; i<b.length; i+=127) controller.enqueue(b.slice(i,i+127));
+          },
+          end() { controller.close(); }
+        };
+      }});
+      return Promise.resolve(new Response(source, {headers: {"Content-Type":"application/x-ndjson"}}));
+    })(window.fetch);
+    input.focus(); search("old");
+    streams.old.emit({hits:[hit(10)], scanned:11, pages:250, done:false});
+    await settle(); out.early = [no(),byId("search_count").textContent];
+    search("many"); out.aborted = streams.old.signal.aborted;
+    streams.old.emit({hits:[hit(42)], scanned:250, pages:250, done:true}); streams.old.end();
+    const rows = Array.from({length:721}, (_,i) => ({...hit(Math.floor(i/3)),context:"中文🧪 <tag> "+i}));
+    for (let i=0;i<rows.length;i+=100)
+      streams.many.emit({hits:rows.slice(i,i+100),scanned:Math.min(250,Math.ceil((i+100)/3)),
+        pages:250,done:i+100>=rows.length});
+    streams.many.end(); await settle();
+    const press = (key,shiftKey=false) => input.dispatchEvent(new KeyboardEvent("keydown",{key,shiftKey}));
+    const active = () => document.querySelector(".hit[aria-current]")?.textContent;
+    out.many = [document.querySelectorAll(".hit").length, byId("search_count").textContent, active()];
+    press("Enter",true); await settle();
+    out.last = [no(), active()];
+    press("Enter"); await settle();
+    out.wrap = [no(), active()];
+    byId("search_next").click();
+    out.next = active();
+    for (let i=0;i<5;i++) byId("search_more").click();
+    document.querySelector(".hit").click(); await settle();
+    out.boundary = [no(), active()];
+    document.dispatchEvent(new KeyboardEvent("keydown",{key:"g",ctrlKey:true,shiftKey:true}));
+    out.previous = active();
+    search("incomplete");
+    streams.incomplete.emit({hits:[hit(88)],scanned:91,pages:250,done:false});
+    streams.incomplete.end(); await settle();
+    out.incomplete = byId("search_results").textContent;
+    search("changed");
+    streams.changed.emit({error:"revision"}); streams.changed.end(); await settle();
+    out.changed = byId("search_results").textContent;
+    search("cancel"); press("Escape"); await settle();
+    out.cancel = [streams.cancel.signal.aborted, input.value, byId("search_nav").hidden];
     return out;
   });
   console.log(data);
@@ -125,6 +178,18 @@ async function check(browser) {
   assert.equal(data.selection, "word1");
   assert.equal(data.translation, "new");
   assert.equal(data.clamped, 250);
+  assert.equal(data.early[0], 11);
+  assert.match(data.early[1], /11\/250/);
+  assert.ok(data.aborted);
+  assert.deepEqual(data.many, [60, "1 / 721 处", "p.1 中文🧪 <tag> 0"]);
+  assert.deepEqual(data.last,[241, "p.241 中文🧪 <tag> 720"]);
+  assert.deepEqual(data.wrap,[1, "p.1 中文🧪 <tag> 0"]);
+  assert.equal(data.next,"p.1 中文🧪 <tag> 1");
+  assert.deepEqual(data.boundary,[101, "p.101 中文🧪 <tag> 300"]);
+  assert.equal(data.previous,"p.100 中文🧪 <tag> 299");
+  assert.equal(data.incomplete, "资料加载失败");
+  assert.match(data.changed, /版本已更换/);
+  assert.deepEqual(data.cancel, [true, "", true]);
 }
 
 (async () => {

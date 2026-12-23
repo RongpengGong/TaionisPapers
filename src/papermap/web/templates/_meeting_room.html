@@ -13,6 +13,7 @@
     <button type="button" id="mr-info-btn" aria-expanded="false" aria-controls="mr-info" title="{{ _("会议信息：成员、资料、子会议、调度授权") }}">{{ _("会议信息") }}</button>
   </header>
   <details class="mr-pin meeting-summary" id="mr-pin"{% if room.closed and summary %} open{% endif %}><summary>📌 {{ _("会议纪要") }} <span class="muted small" id="mr-pin-state">{% if not summary %}{{ _("尚未填写") }}{% endif %}</span></summary>
+    {% if not request.state.remote %}<div class="row"><a class="ghost-btn" data-wb-minutes href="/workbench?minutes={{ room.id }}"{% if not summary %} hidden{% endif %}>{{ _("交给工作台") }} ↗</a><a class="ghost-btn" href="/workbench?discussion={{ room.id }}">{{ _("引用会议讨论") }} ↗</a></div>{% endif %}
     <div id="summary-text" class="md">{% if summary %}{{ summary_html|safe }}{% endif %}</div>
     <details id="summary-editor"><summary>{{ _("填写或编辑总结") }}</summary>
       <textarea id="manual-summary" maxlength="12000" rows="6" aria-label="{{ _("会议纪要") }}">{{ summary }}</textarea>

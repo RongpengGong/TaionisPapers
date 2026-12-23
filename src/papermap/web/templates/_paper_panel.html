@@ -4,7 +4,7 @@
 {% from "_version_checks.html" import vcheck %}
 {% set jobnames = {'translate': _('翻译'), 'skill': _('技能解读'), 'update': _('判断「这篇论文改变了什么」'), 'zotero': _('Zotero 导入'), 'recard': _('按新语言重新生成卡片'), 'recard_meta': _('按新信息重新生成卡片')} %}
 {% set names = {'awaiting_pdf':_('缺 PDF'),'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料（已跳过）'),'error':_('出错'),'done':_('已完成')} %}
-<article class="panel {{ 'has-pdf' if has_pdf }}" data-paper="{{ p.id }}" data-panel-version="{{ panel_version }}">
+<article class="panel {{ 'has-pdf' if has_pdf }}" data-paper="{{ p.id }}" data-panel-version="{{ panel_version }}" data-reader-key="{{ reader_key }}">
   {% if p.status == 'ignored' %}<div class="notice deleted-notice">{% if p.trash_path %}{{ _("这篇论文已删除，文件在回收站：") }}<code>{{ p.trash_path }}</code>
     <button type="button" data-action="restore-paper">{{ _("恢复") }}</button>{% elif p.status_detail == 'Deleted permanently' %}{{ _("这篇论文已从回收站永久删除；同一个 PDF 以后也不会再被自动导入。") }}{% else %}{{ _("这个文件在待审核里被忽略了。") }}{% endif %}</div>{% endif %}
   {% if p.trial and p.status != 'ignored' %}<div class="notice trial-notice" data-trial-bar>
@@ -24,6 +24,7 @@
       <button type="button" class="ghost-btn paper-chat-toggle" data-action="toggle-chat" aria-expanded="false"
               aria-controls="paper-chat-{{ p.id }}" title="{{ _("和模型一起讨论这篇论文") }}"><span aria-hidden="true">✦</span> {{ _("问 AI") }}</button>
       {% endif %}
+      {% if not request.state.remote %}<button type="button" class="ghost-btn paper-details" data-paper-details aria-expanded="false" title="{{ _('分组、用途与更多操作') }}">{{ _('整理') }}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>{% endif %}
     </div>
     <p class="meta">
       {{ p.first_author or '' }}{% if p.year %} {{ p.year }}{% endif %}{% if p.journal %} · <em>{{ p.journal }}</em>{% endif %}
@@ -104,6 +105,7 @@
       {% if has_pdf %}
       <button class="ghost-btn" data-action="toggle-pdf" type="button" title="{{ _("在右侧对照显示 PDF") }}">{{ _("隐藏 PDF") }}</button>
       <a class="ghost-btn" href="/reader/{{ p.id }}" title="{{ _("在整个窗口里阅读") }}">{{ _("全屏阅读") }}</a>
+      {% if not request.state.remote %}<button class="ghost-btn" data-pop-reader="{{ p.id }}" type="button" title="{{ _('在独立窗口打开原文') }} (⌘⇧N)">{{ _("独立阅读") }} ↗</button>{% endif %}
       <button class="ghost-btn" data-action="reveal" type="button" title="{{ _("在访达 / 资源管理器中显示") }}">{{ _("在文件夹中显示") }}</button>
       {% endif %}
       {% if p.status != 'ignored' %}<button class="ghost-btn danger-btn" data-action="delete-paper" type="button" title="{{ _("移到回收站：从列表、学科和地图里去掉；可以在「已删除」里恢复") }}">{{ _("删除") }}</button>{% endif %}

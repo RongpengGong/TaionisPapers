@@ -1,0 +1,40 @@
+<section class="tr-network" id="tr-network" aria-label="{{ _('来源与补查') }}" hidden>
+  <div class="tr-net-bar">
+    <div>
+      <h2>{{ _("来源连接") }}</h2>
+      <div class="small muted">{{ _("已检测到代理设置。") if proxy_configured else _("沿用当前网络设置。") }}{{ _("仅用固定公开检索词测试，不会发送个人订阅或调用模型。") }}</div>
+    </div>
+    <button class="secondary" type="button" id="tr-diagnose" {{ 'disabled' if running }}>{{ _("检测连接") }}</button>
+  </div>
+  <div class="tr-net-grid" aria-live="polite">
+    {% for k, v in [('pubmed','PubMed'), ('europepmc','Europe PMC'), ('openalex','OpenAlex'), ('biorxiv','bioRxiv')] %}
+    <div class="tr-net-source" data-check-source="{{ k }}">
+      <b>{{ v }}</b>
+      <span class="tr-net-status">{{ _("未检测") }}</span>
+      <span class="small muted tr-net-time"></span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="small tr-net-hint" id="tr-net-hint" role="status" hidden></p>
+  <div class="tr-net-recovery">
+    <div>
+      <label class="tr-auto"><input type="checkbox" id="tr-auto" {{ 'checked' if recovery.automatic }}>
+        <b>{{ _("PubMed 连接中断时自动补查") }}</b>
+      </label>
+      <p class="small muted">{{ _("开启后，临时连接失败的订阅会将检索词发给 Europe PMC。只查 MED 记录，不发送 PDF、笔记或密钥。补查与 PubMed 分开计进度。") }}</p>
+      <p class="small muted">{{ _("两边收录日期和语法有差异，含 PubMed 方括号字段的检索式会跳过。") }}</p>
+    </div>
+    <div class="tr-net-action">
+      {% if recovery.failed %}
+      <div class="tr-net-count"><span>{{ _("今日已补查") }}</span> <b>{{ recovery.completed }} / {{ recovery.failed }}</b></div>
+      <progress value="{{ recovery.completed }}" max="{{ recovery.failed }}" aria-label="{{ _('今日已补查') }}"></progress>
+      {% if recovery.pending %}
+      <button type="button" class="secondary" data-retry-source="europepmc" {{ 'disabled' if running }}>{{ _("用 Europe PMC 补查一次") }}</button>
+      {% endif %}
+      {% else %}
+      <span class="small muted">{{ _("目前没有需要补查的订阅") }}</span>
+      {% endif %}
+      <a href="/tracking?origin=europepmc&amp;all=1" class="small">{{ _("查看补查结果") }} →</a>
+    </div>
+  </div>
+</section>

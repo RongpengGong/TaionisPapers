@@ -15,7 +15,11 @@ TASK = "PaperMap"
 def command(config_path: Path) -> list[str]:
     """The command that starts the watcher + web UI without opening a browser."""
     if getattr(sys, "frozen", False):  # packaged app: desktop mode with tray, no browser
-        return [sys.executable, "--config", str(config_path), "app", "--background"]
+        target = Path(sys.executable)
+        if target.stem == "PaperMap-service":
+            name = "Taionis Papers" if sys.platform == "darwin" else "TaionisPapers"
+            target = target.with_name(name + target.suffix)
+        return [str(target), "--config", str(config_path), "app", "--background"]
     exe = Path(sys.executable)
     if os.name == "nt":  # pythonw.exe avoids a console window at login
         pyw = exe.with_name("pythonw.exe")

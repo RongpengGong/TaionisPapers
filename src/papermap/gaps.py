@@ -45,9 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_gap_hits_paper ON gap_hits(paper_id, status);
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        registry.conn.commit()
+    registry.ensure_schema(SCHEMA)
 
 
 # ------------------------------------------------------------------ terms

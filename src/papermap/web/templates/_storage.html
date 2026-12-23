@@ -1,0 +1,28 @@
+{% set labels = {"pdf": _("PDF 文件"), "translations": _("译文文件"), "writing": _("卡片、笔记和对话"), "other": _("其他文件")} %}
+<section class="space-info" id="space-info" aria-labelledby="space-toggle" hidden>
+  <div class="space-bar" aria-hidden="true">
+    {% for kind, group in usage.groups.items() if group.bytes %}
+    <i class="space-{{ kind }}" style="flex:{{ group.bytes }} 1 0%"></i>
+    {% endfor %}
+  </div>
+  <dl class="space-sizes">
+    {% for kind, group in usage.groups.items() if group.count %}
+      <dt><i class="space-{{ kind }}" aria-hidden="true"></i>{{ labels[kind] }} <span>× {{ group.count }}</span></dt>
+      <dd>{{ "%.1f"|format(group.bytes / 1048576) + " MB" if group.bytes >= 104858 else "%.1f"|format(group.bytes / 1024) + " KB" }}</dd>
+    {% endfor %}
+  </dl>
+  {% if usage.partial %}<p class="warn-text small">{{ _("有文件暂时无法访问，统计可能不完整。") }}</p>{% endif %}
+  <p class="muted small">{{ _("按文件大小统计。共享磁盘空间的副本仍分别计入。") }}</p>
+  {% for heading, pairs in [
+      (_("数据库内的主要项目"), [("http", _("联网查询缓存")), ("fts", _("全文索引"))]),
+      (_("知识库外，另计"), [("render", _("页面渲染缓存")), ("backups", _("数据库备份"))])] %}
+  <div class="space-more" hidden>
+    <h3>{{ heading }}</h3>
+    <dl class="space-sizes">{% for key, label in pairs %}
+      <dt hidden>{{ label }}</dt><dd data-bytes="{{ key }}" hidden></dd>
+    {% endfor %}</dl>
+  </div>
+  {% endfor %}
+  <p class="muted small" role="status" data-space-loading>{{ _("正在统计…") }}</p>
+  <p class="muted small" role="status" data-space-error hidden>{{ _("其他空间信息暂不可用。") }}</p>
+</section>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import hashlib
 import json
@@ -19,10 +20,11 @@ import markdown as md
 import nh3
 import yaml
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from ..config import OFFICIAL_TRANSLATION_SERVICES, PROTOCOLS, PROVIDERS, SIGN_IN_PROVIDERS, Config, ConfigError, normalize_reasoning_effort
 from ..plugin_contributions import export_templates, export_text, translation_services
@@ -32,23 +34,21 @@ from .. import backup as backup_mod
 from .. import daily_picks, kb_git, library, reading_progress, supplements
 from .. import ocr
 from .. import reader as reader_mod
+from ..render_cache import PageImages
 from ..llm import check_connection, list_chatgpt_model_options, list_models
 from ..pipeline import NeedsConfirm, Pipeline
 from ..registry import Registry, now_iso
 from .card_view import cardify, notes_written
-from .. import appupdate, perfmon, remote_web
+from .. import appupdate, pdf_tasks, perfmon, remote_web
 from .paper_list import recent_cutoff, PAGE_SIZE, completed_ids, library_page
 from .. import purposes as _purposes
 from .. import figspec, mathlite, screening
 from .. import versions as _versions
-from .. import trial as _trial
-import contextvars
-
-_PDF_VERSION: contextvars.ContextVar[int | None] = contextvars.ContextVar("pdf_version", default=None)
 from ..taxonomy import BUILTIN, TaxonomyError, builtin_text, parse_text, resolve_path
 from ..i18n import L
 from ..kb_writer import MINE_HEADINGS
 
+_PDF_VERSION: contextvars.ContextVar[int | None] = contextvars.ContextVar("pdf_version", default=None)
 HERE = Path(__file__).parent
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LANGS = ("zh", "en", "bilingual")
@@ -111,6 +111,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["fromjson"] = lambda s: json.loads(s or "[]")
+    from .. import projects as project_store
+
+    project_store.ensure_schema(registry)
     _purposes.ensure_schema(registry)
     _versions.ensure_schema(registry)
 
@@ -132,10 +135,14 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     def _hl(text: str, terms: list[str]):
         from markupsafe import Markup, escape
 
-        out = str(escape(text))
-        for t in sorted(terms, key=len, reverse=True):
-            out = re.sub(re.escape(str(escape(t))), lambda m: f"<mark>{m.group(0)}</mark>", out, flags=re.I)
-        return Markup(out)
+        # Match the original text just once. A second term must not match
+        # inserted tags or the characters of an HTML entity.
+        keys = sorted(set(filter(None, terms)), key=lambda t: -len(t))
+        if not keys:
+            return escape(text)
+        parts = re.split("(" + "|".join(map(re.escape, keys)) + ")", text, flags=re.I)
+        return Markup("".join(f"<mark>{escape(s)}</mark>" if i % 2 else str(escape(s))
+                              for i, s in enumerate(parts)))
 
     templates.env.filters["hl"] = _hl
     csrf_token = secrets.token_urlsafe(24)
@@ -212,6 +219,10 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return await call_next(request)
 
     busy: set[str] = set()  # names of running background jobs
+    annotation_updates = reader_mod.AnnotationUpdates(registry, config)
+
+    def has_background_writes() -> bool:
+        return bool(busy) or annotation_updates.running
 
     def background(name: str, fn, *args) -> None:
         busy.add(name)
@@ -248,18 +259,26 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return html
 
     def library_nav():
+        counts = registry.library_counts()
+        active = [r for r in counts if r["status"] != "ignored"]
+        all_n = sum(r["n"] for r in active if not r["trial"])
+        filed = registry.one("SELECT count(*) AS n FROM (SELECT DISTINCT paper_id FROM paper_collections) pc "
+                             "CROSS JOIN papers p ON p.id=pc.paper_id WHERE p.trial=0 AND p.status!='ignored'")["n"]
         return dict(
             collection_tree=registry.collection_tree(),
-            unfiled_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND id NOT IN "
-                                   "(SELECT paper_id FROM paper_collections)")["n"],
-            all_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0")["n"],
-            starred_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND trial=0 AND starred=1")["n"],
-            trial_n=_trial.count(registry),
-            waiting_n=registry.one("SELECT count(*) AS n FROM papers WHERE status='awaiting_pdf'")["n"],
+            unfiled_n=all_n - filed,
+            all_n=all_n,
+            starred_n=sum(r["starred"] or 0 for r in active if not r["trial"]),
+            trial_n=sum(r["n"] for r in active if r["trial"]),
+            waiting_n=sum(r["n"] for r in counts if r["status"] == "awaiting_pdf"),
             recent_n=registry.one("SELECT count(*) AS n FROM papers WHERE status != 'ignored' AND created_at >= ?",
                                   (recent_cutoff(),))["n"],
             purpose_counts=_purposes.counts(registry),
         )
+
+    @app.get("/papers/today", response_class=HTMLResponse)
+    def papers_today(request: Request):
+        return templates.TemplateResponse(request, "_today_done.html", {"today_done": app.state.today_done()})
 
     @app.get("/papers/navigation", response_class=HTMLResponse)
     def papers_navigation(request: Request, c: str = "", library: bool = True):
@@ -273,6 +292,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         from ..themes import normalize as _theme
 
         monthly_cost = registry.month_cost()
+        if name in ("index.html", "study.html") and not request.state.remote:
+            ctx["reading_resume"] = (getattr(app.state, "reading_resume", None)
+                                     if request.query_params.get("resume") == "1" else None)
         ctx.update(
             request=request,
             theme=_theme(config.raw.get("appearance")),
@@ -290,7 +312,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             **(library_nav() if "settings_groups" not in ctx else {}),
             budget_ratio=(monthly_cost / float(config.llm.get("monthly_budget_usd") or 0))
             if float(config.llm.get("monthly_budget_usd") or 0) and not is_subscription else 0,
-            busy=bool(busy),
+            busy=has_background_writes(),
         )
         return templates.TemplateResponse(request, name, ctx)
 
@@ -311,16 +333,6 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         from .. import notecards
 
         return {**c, "html": md_html(c["body"]), "when": notecards.when(c["created"])}
-
-    def _paper_projects(paper_id: int) -> dict:
-        from .. import projects as _projects
-
-        everyone = _projects.all_projects(registry)
-        if not everyone:
-            return {"pprojects": [], "all_projects": []}
-        mine = [p for p in everyone if paper_id in _projects.paper_ids(registry, p["id"])]
-        ids = {p["id"] for p in mine}
-        return {"pprojects": mine, "all_projects": [p for p in everyone if p["id"] not in ids]}
 
     @lru_cache(maxsize=12)
     def read_translation(path: Path, stamp: tuple):
@@ -359,6 +371,17 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         body = re.sub(rf"^##\s+({'|'.join(map(re.escape, MINE_HEADINGS))})\s*\n(.*\n)*?(?=^##\s|\Z)", "",
                       body, flags=re.M)
         return cardify(md_html(body))
+
+    def reader_key(pdf: Path | None) -> str:
+        # Distinguish a replacement or a switch of PDF version without
+        # hashing an entire large file on every list hover.
+        if pdf is not None:
+            try:
+                info = pdf.stat()
+                return hashlib.sha256(f"{pdf}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}".encode()).hexdigest()[:24]
+            except OSError:
+                pass
+        return ""
 
     def paper_panel_ctx(paper_id: int, lazy_reading: bool = False) -> dict | None:
         version = paper_version(paper_id)
@@ -419,7 +442,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             from .. import notecards
 
             note_cards = [note_card_view(c) for c in reversed(notecards.parse(notes_text)[1])]
-        return {"panel_version": version, "gap_hits": gapmod.for_paper(registry, paper_id), "p": row, "body_html": body_html, "notes_text": notes_text,
+        return {"panel_version": version, "reader_key": reader_key(pdf), "gap_hits": gapmod.for_paper(registry, paper_id), "p": row, "body_html": body_html, "notes_text": notes_text,
                 "note_cards": [c for c in note_cards if not c["draft"]],
                 "note_draft": next((c for c in note_cards if c["draft"]), None), "has_pdf": pdf is not None,
                 "update_cards": ucards, "update_pending": sum(u["status"] == "pending" for u in ucards),
@@ -443,10 +466,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 "version_checks": _versions.checks(registry, paper_id), "kind_label": _versions.kind_label,
                 "pcollections": [{"id": r["id"], "path": registry.collection_path(r["id"])}
                                  for r in registry.paper_collections(paper_id)],
-                "all_collections": _flat_tree(registry.collection_tree()),
-                **_paper_projects(paper_id),
+                "all_collections": _flat_tree(registry.collection_tree(counts=False)),
+                **project_store.paper_menu(registry, row),
                 "dois": registry.paper_dois(paper_id),
                 "events": registry.query("SELECT * FROM events WHERE paper_id=? ORDER BY id DESC LIMIT 20", (paper_id,))}
+
+    workspace_key = hashlib.sha256(str(registry.db_path.resolve()).encode()).hexdigest()[:20]
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, status: str = "", q: str = "", c: str = "", id: int | None = None):
@@ -454,7 +479,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         papers = page["papers"]
         bulk = pipeline.estimate() if pipeline.hold and pipeline.pending_count() else None
         selected = id if id is not None else (papers[0]["id"] if papers else None)
-        return render(request, "index.html", **page,
+        return render(request, "index.html", **page, workspace_key=workspace_key,
                       q=q, c=c, bulk=bulk, pending_n=pipeline.pending_count(), selected=selected,
                       recent_reading=reading_progress.recent(registry) if not c else [],
                       plugin_exports=[{"id": key, "name": item["name"], "extension": item.get("extension", "md")}
@@ -463,7 +488,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                       today=app.state.today_items() if not (q or status or c) else [],
                       daily=daily_picks.today(config, registry) if not (q or status or c) else None,
                       waiting_pdf=registry.one("SELECT count(*) AS n FROM papers WHERE status='awaiting_pdf'")["n"],
-                      today_done=app.state.today_done() if not (q or status or c) else None,
+                      today_done=app.state.today_done(defer=True) if not (q or status or c) else None,
                       trash_expiring=__import__("papermap.trash", fromlist=["expiring"]).expiring(config, registry),
                       current_collection=(registry.one("SELECT * FROM collections WHERE id=?", (int(c),))
                                           if c.isdigit() else None),
@@ -472,24 +497,49 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
     @app.get("/papers/list", response_class=HTMLResponse)
     def papers_list(request: Request, status: str = "", q: str = "", c: str = "", selected: int | None = None,
-                    before: int | None = None, after: int | None = None, focus: int | None = None, size: int = PAGE_SIZE):
-        if before is not None and after is not None:
+                    before: int | None = None, after: int | None = None, focus: int | None = None, size: int = PAGE_SIZE,
+                    start: int | None = None):
+        if (sum(v is not None for v in (before, after, start)) > 1
+                or (start is not None and not 0 <= start < 2**63)):
             raise HTTPException(400)
-        page = library_page(registry, q, status, c, before=before, after=after, focus=focus,
+        page = library_page(registry, q, status, c, before=before, after=after, focus=focus, start=start,
                             size=max(PAGE_SIZE, min(size, 2**63 - 2)))
         return templates.TemplateResponse(request, "_paper_list.html", {**page, "selected": selected, "partial": True})
+
+    @app.get("/papers/selection")
+    def papers_selection(first: int, last: int, status: str = "", q: str = "", c: str = ""):
+        from .paper_list import selected_range
+
+        if not (0 < first < 2**63 and 0 < last < 2**63):
+            raise HTTPException(400)
+        return selected_range(registry, q, status, c, first, last)
+
+    @app.get("/api/activity")
+    def activity_snapshot(details: bool = False):
+        from .. import activity
+
+        names = {name.split(":")[0] for name in busy.copy()}
+        other = names.intersection({"reindex", "notes-index", "citations", "fields", "doi", "review",
+                                    "questions", "consolidate", "study-qa", "cards", "attach", "handbook", "establish"})
+        if annotation_updates.running:
+            other.add("annotations")
+        if hooks.running.is_set():
+            other.add("extensions")
+        rooms = app.state.active_meetings()
+        return JSONResponse(activity.snapshot(registry, details=details, other=other, rooms=rooms),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/state")
     def api_state(paper: int = 0):
         jobs = registry.one("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')")
         last_job = registry.one("SELECT max(updated_at) AS u FROM jobs")["u"] or ""
-        lst = registry.one("SELECT count(*) AS n, max(updated_at) AS u FROM papers")
+        lst = registry.one("SELECT (SELECT count(*) FROM papers) AS n, (SELECT max(updated_at) FROM papers) AS u")
         # What the open paper's panel shows: refresh it only when this changes (not for other papers' jobs)
         pv = paper_version(paper) if paper else ""
         return {"pending": pipeline.pending_count() + (jobs["n"] or 0),
                 "list_version": f"{lst['n']}|{lst['u'] or ''}",
                 "paper_version": pv,
-                "busy": bool(busy) or hooks.running.is_set() or pipeline._lock.locked() or bool(jobs["n"]),
+                "busy": has_background_writes() or hooks.running.is_set() or pipeline._lock.locked() or bool(jobs["n"]),
                 "jobs_version": last_job,
                 "papers": lst["n"],
                 "last_event": registry.one("SELECT max(id) AS m FROM events")["m"] or 0,
@@ -693,11 +743,22 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
     @app.get("/export.{fmt}")
     def export_refs(fmt: str, ids: str = "", c: str = ""):
+        return reference_download(fmt, export_ids(ids, c))
+
+    @app.post("/export.{fmt}")
+    def export_selection(fmt: str, body: dict):
+        _check_csrf(str(body.get("csrf", "")), csrf_token)
+        ids = body.get("ids")
+        if not isinstance(ids, list) or not ids or not all(
+                type(pid) is int and 0 < pid < 2**63 for pid in ids):
+            raise HTTPException(400)
+        return reference_download(fmt, ids)
+
+    def reference_download(fmt: str, pids: list[int]):
         from fastapi.responses import Response
 
         from .. import citations_export as ce
 
-        pids = export_ids(ids, c)
         extension = fmt
         if fmt == "bib":
             text, media = ce.bibtex(registry, pids), "application/x-bibtex"
@@ -900,7 +961,14 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             background("cards", lambda: [pipeline._refresh_card(i) for i in ids])
 
     async def json_body(request: Request) -> dict:
-        body = await request.json()
+        # Navigation can cancel a preview or a save before the last byte
+        # arrives. Never dispatch an incomplete request to the action.
+        try:
+            body = await request.json()
+        except (ClientDisconnect, json.JSONDecodeError, UnicodeDecodeError):
+            raise HTTPException(400) from None
+        if not isinstance(body, dict):
+            raise HTTPException(400)
         _check_csrf(str(body.get("csrf", "")), csrf_token)
         return body
 
@@ -952,24 +1020,46 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
 
     # ------------------------------------------------------------------ search
     @app.get("/search", response_class=HTMLResponse)
-    def search_page(request: Request, q: str = "", kind: str = ""):
-        from .. import search as srch
+    def search_page(request: Request, q: str = "", kind: str = "", offset: int = 0,
+                    sort: str = "", expand: bool = False):
+        from .. import notecards, relevance, search as srch
 
-        from .. import notecards
-
-        groups, total, jots = [], 0, []
-        if q.strip():
+        size = 30 if kind == "jot" else 300
+        offset = max(0, min(2**63 - size - 1, offset))
+        sort = "count" if sort == "count" else "relevance"
+        groups, total, jots, related = [], 0, [], []
+        more = more_jots = False
+        keys = relevance.terms(q)
+        if keys and '"' not in q:
+            try:
+                related = relevance.related(q, pipeline.taxonomy().categories)
+            except (OSError, TaxonomyError, ConfigError):
+                pass  # an invalid custom taxonomy must not disable literal search
+        expand = bool(expand and related)
+        terms = [q.strip(), *related] if expand else keys
+        if terms:
             if kind != "jot":
-                hits = srch.search(registry, q, {kind} if kind in srch.KINDS else None)
+                hits = srch.search(registry, q, {kind} if kind in srch.KINDS else None, terms=terms,
+                                   any_term=expand, limit=size + 1, offset=offset, visible_only=True, include_body=False)
+                more = len(hits) > size
+                hits = hits[:size]
+                for hit in hits:
+                    hit["locate"] = relevance.locator(hit, terms)
                 total = len(hits)
-                groups = srch.grouped(registry, hits)
-            if kind in ("", "jot"):  # jots are not tied to a paper: listed above the papers
-                jots = notecards.search_jots(config.knowledge_dir, srch.query_terms(q), limit=30)
+                groups = srch.grouped(registry, hits, rank_terms=keys if sort == "relevance" else None)
+            if kind == "jot" or (not kind and not offset):
+                n = size if kind == "jot" else 8
+                found = notecards.search_jots(config.knowledge_dir, terms, any_term=expand, limit=offset + n + 1)
+                jots = found[offset:offset + n]
+                more_jots = len(found) > offset + n
+                if kind == "jot":
+                    more = more_jots
         state = registry.one("SELECT count(*) AS n FROM search_state")["n"] if registry.one(
             "SELECT name FROM sqlite_master WHERE name='search_state'") else 0
         return render(request, "search.html", q=q, kind=kind, groups=groups, total=total,
-                      kinds={**srch.KINDS, "jot": "随笔"}, terms=srch.query_terms(q), indexed=state, jots=jots,
-                      when=notecards.when)
+                      kinds={**srch.KINDS, "jot": "随笔"}, terms=terms, indexed=state, jots=jots,
+                      when=notecards.when, more=more, more_jots=more_jots, offset=offset, size=size,
+                      sort=sort, related=related, expand=expand, split_terms=keys if keys != srch.query_terms(q) else [])
 
     # ------------------------------------------------------------- comparison
     def compare_ids(ids: str, field: str, c: str) -> tuple[list[int], str]:
@@ -1153,8 +1243,6 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         row = registry.get_paper(f["paper_id"])
         if not f["explanation"] or not row["kb_path"] or row["kb_path"].count("/") < 2:
             return {"ok": False, "message": "还没有讲解"}
-        from ..kb_writer import atomic_write
-
         from .. import notecards, search as _search
 
         notecards.append_card(library.notes_path(config.knowledge_dir, row["kb_path"]),
@@ -1421,7 +1509,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return render(request, "qa.html", history=history, current=current,
                       groups=_flat_tree(registry.collection_tree()),
                       fields=[f for f in registry.active_fields() if registry.field_paper_rows(f["id"])],
-                      projects=_projects.all_projects(registry), want_scope=scope)
+                      projects=_projects.all_projects(registry), want_scope=scope or (
+                          current["row"]["scope"] if current else ""))
 
     @app.post("/api/qa/delete")
     async def api_qa_delete(request: Request):
@@ -1556,7 +1645,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         return {"ok": True, "saved": written, "recent": reading_progress.recent(registry)}
 
     @app.get("/api/reader/{paper_id}/info")
-    def reader_info(paper_id: int):
+    def reader_info(paper_id: int, compact: bool = False):
         from ..evidence import document_revision
 
         path = reader_pdf(paper_id)
@@ -1569,17 +1658,32 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         else:
             original = min((v["file_id"] for v in _versions.versions(config.knowledge_dir, registry, paper_id)), default=None)
             anns = [r for r in anns if (r["pdf_file"] or original) == (shown or original)]
-        data["annotations"] = [dict(r, rects=json.loads(r["rects_json"])) for r in anns]
+        # The desktop needs decoded rectangles only. Retain the complete
+        # response for clients that use sync metadata or raw JSON.
+        if compact:
+            fields = ("id", "page", "text", "color", "note", "style")
+            data["annotations"] = [dict({k: r[k] for k in fields}, rects=json.loads(r["rects_json"])) for r in anns]
+        else:
+            data["annotations"] = [dict(r, rects=json.loads(r["rects_json"])) for r in anns]
         data["pdf_version"] = shown
         return data
+
+    images = PageImages(config.data_dir / "cache" / "render", registry.start_worker)
+
+    class ReaderImage(FileResponse):
+        async def __call__(self, scope, receive, send):
+            try:
+                await super().__call__(scope, receive, send)
+            finally:  # also release the reservation if a client disconnects mid-stream
+                images.release(self.path)
 
     @app.get("/api/reader/{paper_id}/page/{n}.png")
     def reader_png(paper_id: int, n: int, scale: float = 2.0):
         try:
-            f = reader_mod.render(reader_pdf(paper_id), n, scale, config.data_dir / "cache" / "render")
+            f = reader_mod.render(reader_pdf(paper_id), n, scale, images.root, reserve=images.acquire)
         except IndexError:
             raise HTTPException(404) from None
-        return FileResponse(f, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+        return ReaderImage(f, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
     def text_layer(paper_id: int, n: int, *, force: bool = False):
         from ..search import index_ocr_page
@@ -1607,31 +1711,83 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         except ocr.OCRError as exc:
             return {"ok": False, "message": str(exc)}
 
+    @app.get("/api/reader/{paper_id}/prepare-search")
+    def reader_prepare_search(request: Request, paper_id: int):
+        revision = request.headers.get("X-PaperMap-Revision")
+        if revision and not request.state.remote:
+            reader_mod.warm_search(reader_pdf(paper_id), revision)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/reader/{paper_id}/search")
-    def reader_search(paper_id: int, q: str = ""):
+    def reader_search(request: Request, paper_id: int, q: str = ""):
+        from ..evidence import document_revision
+
         path = reader_pdf(paper_id)
-        return reader_mod.search(path, q, cache=ocr.cache_for(path, config.data_dir))
+        revision = document_revision(path)
+        if request.headers.get("X-PaperMap-Revision", revision) != revision:
+            raise HTTPException(409, _gettext("PDF 版本已更换，请重新打开论文并选取原文。"))
+        cache = ocr.cache_for(path, config.data_dir, revision=revision)
+        batches = reader_mod.search_batches(path, q, cache=cache, revision=revision,
+                                            layout_dir=config.data_dir / "cache" / "layers")
+        headers = {"Cache-Control": "no-store", "Vary": "Accept"}
+        if "application/x-ndjson" not in request.headers.get("accept", ""):
+            return JSONResponse([hit for batch in batches for hit in batch["hits"]], headers=headers)
 
-    def annotations_changed(paper_id: int) -> None:
-        def run():
-            reader_mod.write_annotations_md(registry, config.knowledge_dir, paper_id, config.output_language)
-            pipeline.reindex(paper_id)
+        def stream():
+            # Starlette stops pulling on disconnect. Never queue a whole scan
+            # or hold the PDF lock while the browser is consuming a batch.
+            try:
+                for batch in batches:
+                    yield json.dumps(batch, separators=(",", ":")) + "\n"
+            except Exception:
+                # The status line has already been sent. A truncated prefix
+                # must never be treated as a successful search.
+                try:
+                    changed = document_revision(path) != revision
+                except OSError:
+                    changed = True
+                yield json.dumps({"error": "revision" if changed else "search"}) + "\n"
 
-        background("annotations", run)
+        class SearchStream(StreamingResponse):
+            async def stream_response(self, send):
+                try:
+                    await super().stream_response(send)
+                finally:
+                    # StreamingResponse can retain the stopped sync iterator
+                    # until GC. Release the last page and its hits immediately.
+                    batches.close()
+
+        return SearchStream(stream(), headers=headers, media_type="application/x-ndjson")
 
     @app.post("/api/reader/{paper_id}/annotations")
     async def annotation_add(paper_id: int, request: Request):
         body = await json_body(request)
-        reader_pdf(paper_id)
+        path = reader_pdf(paper_id)
         rects = reader_mod.clean_rects(body.get("rects"))
-        if not rects:
-            return {"ok": False, "message": "没有选中任何文字"}
+        if not rects or any(x1 <= x0 or y1 <= y0 for x0, y0, x1, y1 in rects):
+            return {"ok": False, "message": _gettext("没有选中任何文字")}
+        page = body.get("page", 0)
+
+        def validate_target():
+            from ..evidence import document_revision
+
+            if "revision" in body and body["revision"] != document_revision(path):
+                return _gettext("PDF 版本已更换，请重新打开论文并选取原文。")
+            doc, lock = reader_mod.DOCS.get(path)
+            with lock:
+                if type(page) is not int or not 0 <= page < doc.page_count:
+                    return _gettext("PDF 页码无效。")
+            return None
+
+        error = await run_in_threadpool(validate_target)
+        if error:
+            return {"ok": False, "message": error}
         color = body.get("color") if body.get("color") in reader_mod.COLORS else "yellow"
-        aid = registry.add_annotation(paper_id, int(body.get("page", 0)), json.dumps(rects),
-                                      str(body.get("text", ""))[:4000], color, str(body.get("note", ""))[:4000],
-                                      shown_version(paper_id))
-        annotations_changed(paper_id)
-        return {"ok": True, "id": aid}
+        text, note = str(body.get("text", ""))[:4000], str(body.get("note", ""))[:4000]
+        aid = registry.add_annotation(paper_id, page, json.dumps(rects), text, color, note, shown_version(paper_id))
+        annotation_updates.changed(paper_id, page)
+        return {"ok": True, "id": aid, "mark": {"id": aid, "page": page, "rects": rects, "color": color,
+                                                 "text": text, "note": note}}
 
     @app.post("/api/annotations/{ann_id}/{action}")
     async def annotation_action(ann_id: int, action: str, request: Request):
@@ -1651,7 +1807,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 registry.update_annotation(ann_id, **cols)
         else:
             raise HTTPException(404)
-        annotations_changed(row["paper_id"])
+        annotation_updates.changed(row["paper_id"], row["page"], text_changed=action == "delete" or "note" in body)
         return {"ok": True}
 
     @app.post("/api/translate-text")
@@ -1703,7 +1859,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 raise ValueError("invalid translation")
             if saved.get("revision") and saved["revision"] != document_revision(pdf):
                 return {"ok": False, "message": _gettext("当前 PDF 与生成译文时的版本不同。")}
-            gaps = translate.saved_translation_gaps(pdf, saved["paragraphs"], ocr.cache_for(pdf, config.data_dir))
+            gaps = pdf_tasks.run(translate.saved_translation_gaps, pdf, saved["paragraphs"],
+                                 ocr.cache_for(pdf, config.data_dir))
             msg = (_gettext("PDF 第 {pages} 页可能漏译，请对照原文核对。", pages=translate.page_ranges(gaps))
                    if gaps else _gettext("在可提取的正文中未发现漏译。"))
             return {"ok": True, "pages": gaps, "message": msg}
@@ -1885,6 +2042,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             import_jobs[token] = job
 
             def run_import():
+                task = registry.activity.start("import", "/?c=trial" if dest == "trial" else "/")
+                task.progress(0, len(saved))
                 try:
                     for p, sha in zip(saved, shas):
                         outcome = pipeline.handle_path(p)
@@ -1911,8 +2070,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                             except Exception:  # noqa: BLE001 - the panel just shows the DOI then
                                 item["candidate_title"] = ""
                         job["items"].append(item)
+                        task.progress(len(job["items"]), len(saved))
                 finally:
                     job["finished"] = True
+                    failed = len(job["items"]) < len(saved) or any(i["outcome"] == "error" for i in job["items"])
+                    check = any(i["status"] in ("doi_unverified", "new", "error") for i in job["items"])
+                    task.finish("error" if failed else "needs_review" if check else "done")
 
             background("import", run_import)
             return {"ok": True, "count": len(saved), "skipped": len(items) - len(saved), "token": token, "dest": dest}
@@ -2111,7 +2274,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         if registry.get_paper(paper_id) is None:
             raise HTTPException(404)
         registry.update_paper(paper_id, status="new")
-        threading.Thread(target=pipeline.process_pending, daemon=True).start()
+        background("retry-paper", pipeline.process_pending)
         return RedirectResponse(f"/?id={paper_id}", status_code=303)
 
     # ------------------------------------------------------------ knowledge map
@@ -2672,7 +2835,8 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         """Quit button for the packaged app (no terminal to press Ctrl+C in).
         Work in progress is resumed on the next start."""
         _check_csrf(csrf, csrf_token)
-        threading.Timer(0.5, lambda: os._exit(0)).start()
+        quit_app = getattr(app.state, "desktop_quit", lambda: os._exit(0))
+        threading.Timer(0.5, quit_app).start()
         return HTMLResponse("<p style='font-family:sans-serif;padding:40px'>Taionis Papers 已退出。可以关闭这个页面。</p>")
 
     @app.get("/events", response_class=HTMLResponse)
@@ -2781,9 +2945,16 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 except ConfigError as exc:
                     raise HTTPException(422, str(exc)) from exc
         raw = config.raw
+        from .. import excluded_models
         from ..translate import BILIBILI_MODELS
 
         presets = config.model_presets()
+        if provider in presets:
+            wanted = str(form.get(f"p_{provider}_model") or ((config.llm.get("presets") or {}).get(provider) or {}).get("model") or "")
+        else:
+            wanted = custom_model if provider == "custom" else official_model
+        if excluded_models.banned(config, wanted):
+            raise HTTPException(409, _gettext("{model} 在「不用的模型」名单里。请先把它移出名单，再设为主模型。", model=wanted))
         if provider.startswith("ext.") and provider not in presets and provider != config.llm.get("provider"):
             raise HTTPException(409, "模型插件已停用或接口已更新，请刷新设置")
         tr = raw["translation"]
@@ -2903,7 +3074,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         except OSError:
             pass
         pipeline.llm.reset_client()
-        threading.Thread(target=pipeline.process_pending, daemon=True).start()
+        background("settings-pending", pipeline.process_pending)
         target = "/settings?saved=1"
         if "settings_section" in form:
             section = str(form["settings_section"])
@@ -3064,6 +3235,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         config.save()
         return {"ok": True, **config.raw["appearance"]}
 
+    from .portable_routes import mount_portable
+    mount_portable(app, config, registry, render, json_body, _gettext, _reveal, busy, has_background_writes)
+
     @app.post("/api/backup/create")
     async def api_backup_create(body: dict):
         _check_csrf(str(body.get("csrf", "")), csrf_token)
@@ -3078,12 +3252,12 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     async def api_backup_restore(body: dict):
         _check_csrf(str(body.get("csrf", "")), csrf_token)
         running = registry.one("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')")["n"]
-        if running or busy:
+        if running or has_background_writes():
             return {"ok": False, "message": "还有翻译、解读或批量任务在运行，请等它们完成后再恢复"}
         try:
             # A restore can replace both the library identity and internal paper IDs.
             await run_in_threadpool(mobile.stop)
-            if registry.one("SELECT 1 FROM jobs WHERE status IN ('queued','running') LIMIT 1"):
+            if has_background_writes() or registry.one("SELECT 1 FROM jobs WHERE status IN ('queued','running') LIMIT 1"):
                 return {"ok": False, "message": "还有翻译、解读或批量任务在运行，请等它们完成后再恢复"}
             res = await run_in_threadpool(backup_mod.restore, config, registry, str(body.get("name", "")),
                                           pipeline._lock)
@@ -3134,7 +3308,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         if not body.get("confirm"):
             return {"ok": True, "target": str(target), "files": n_files}
         running = registry.one("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')")["n"]
-        if running or busy:
+        if running or has_background_writes():
             return {"ok": False, "message": "还有翻译、解读或批量任务在运行，请等它们完成后再移动"}
 
         def run():
@@ -3202,6 +3376,9 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .evidence_routes import mount_evidence
 
     mount_evidence(app, config, registry, render, csrf_token, reader_pdf, pipeline.llm)
+    from .study_routes import mount_study
+
+    mount_study(app, config, registry, pipeline, render, csrf_token, pdf_file, reader_key, workspace_key, busy)
     from .flow_routes import mount_flow
 
     mount_flow(app, config, registry, pipeline, render, json_body, background)
@@ -3215,12 +3392,15 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
     from .writing_routes import mount_writing
 
     mount_notes(app, config, registry, render, json_body, md_html, background)
+    from .memory_routes import mount_memory
     from .projects_routes import mount_projects
+
+    mount_memory(app, config, registry, pipeline, render, _check_csrf, csrf_token)
 
     mount_projects(app, config, registry, render, json_body, md_html)
     from .workbench_routes import mount_workbench
 
-    mount_workbench(app, config, registry, render, json_body, _reveal)
+    mount_workbench(app, config, registry, pipeline, render, json_body, _reveal, _check_csrf, csrf_token)
 
     mount_writing(app, config, registry, pipeline, render, json_body, md_html, _gettext, _check_csrf, csrf_token, _flat_tree)
     from .digest_routes import mount_digest

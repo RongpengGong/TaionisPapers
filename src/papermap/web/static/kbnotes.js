@@ -36,6 +36,7 @@ document.querySelectorAll("[data-kb-notes]").forEach(function (box) {
   let editor = null, saved = "", timer = null, saving = null;
   async function save() {
     clearTimeout(timer); timer = null;
+    if (saving) { await saving; return save(); }
     if (!editor) return;
     const text = tidy(editor.getMarkdown());
     if (text === saved) { status.textContent = t("已保存"); return; }
@@ -43,9 +44,11 @@ document.querySelectorAll("[data-kb-notes]").forEach(function (box) {
     saving = fetch("/api/kb/notes", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ csrf, rel, text }) }).then(r => r.json()).catch(() => ({ ok: false }));
     const s = await saving; saving = null;
-    if (!s.ok) { status.textContent = t("未保存"); say(s.message || t("保存失败")); return; }
+    if (!s.ok) { status.textContent = t("未保存"); say(s.message || t("保存失败")); return false; }
     saved = text; status.textContent = t("已保存");
+    if (editor && tidy(editor.getMarkdown()) !== saved) return save();
   }
+  box._pmSave = save;
   async function open() {
     if (editor || wrap.dataset.opening) return;
     wrap.dataset.opening = "1";
@@ -68,9 +71,9 @@ document.querySelectorAll("[data-kb-notes]").forEach(function (box) {
     }
   }
   async function close() {
-    await save();
-    if (saving) await saving;
+    if (await save() === false || !editor) return;
     const j = await fetch("/api/kb/notes?rel=" + encodeURIComponent(rel)).then(r => r.json()).catch(() => ({}));
+    if (!editor || tidy(editor.getMarkdown()) !== saved) return;
     editor.destroy(); editor = null;
     wrap.classList.remove("editing"); wrap.title = t("点击直接编辑");
     wrap.innerHTML = j.html || `<p class="muted">${(j.hint || "（还没有笔记，点击这里写）").replace(/</g, "&lt;")}</p>`;

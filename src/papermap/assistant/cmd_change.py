@@ -40,15 +40,13 @@ def _col(ctx: Ctx, ids: list[int], col: str) -> dict:
 
 
 def _refresh(ctx: Ctx, ids) -> None:
-    import threading
-
     def go():
         for i in ids:
             try:
                 ctx.pipeline._refresh_card(int(i))  # noqa: SLF001
             except Exception:  # noqa: BLE001
                 pass
-    threading.Thread(target=go, daemon=True).start()
+    ctx.registry.start_worker(go, "assistant-card-refresh")
 
 
 # ------------------------------------------------------------------ star / reading status

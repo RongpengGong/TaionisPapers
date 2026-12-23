@@ -65,13 +65,24 @@ def _authors(meta: dict) -> list[tuple[str, str]]:
     return out
 
 
+def _papers(registry: Registry, paper_ids: list[int]):
+    """Read only citation columns, preserving caller order and duplicate keys."""
+    for start in range(0, len(paper_ids), 500):
+        batch = tuple(paper_ids[start:start + 500])
+        rows = registry.query(
+            f"SELECT id,meta_json,title,doi,year,journal FROM papers WHERE id IN ({','.join('?' * len(batch))})",
+            batch,
+        )
+        by_id = {row["id"]: row for row in rows}
+        for pid in batch:
+            if pid in by_id:
+                yield by_id[pid]
+
+
 def bibtex(registry: Registry, paper_ids: list[int]) -> str:
     used: dict[str, int] = {}
     entries = []
-    for pid in paper_ids:
-        row = registry.get_paper(pid)
-        if row is None:
-            continue
+    for row in _papers(registry, paper_ids):
         m = _meta(row)
         typ = _TYPES_BIB.get(m.get("type", ""), "article")
         fields = [("title", "{" + _bib_escape(m.get("title", "")) + "}"),
@@ -92,10 +103,7 @@ def bibtex(registry: Registry, paper_ids: list[int]) -> str:
 
 def ris(registry: Registry, paper_ids: list[int]) -> str:
     out = []
-    for pid in paper_ids:
-        row = registry.get_paper(pid)
-        if row is None:
-            continue
+    for row in _papers(registry, paper_ids):
         m = _meta(row)
         lines = [f"TY  - {_TYPES_RIS.get(m.get('type', ''), 'JOUR')}", f"TI  - {m.get('title', '')}"]
         lines += [f"AU  - {f}, {g}".rstrip(", ") for f, g in _authors(m)]

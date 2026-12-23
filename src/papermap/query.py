@@ -30,13 +30,16 @@ class ReadOnlyRegistry(Registry):
         if not self.db_path.exists():
             raise FileNotFoundError(f"no library database at {self.db_path}")
         self._lock = threading.RLock()
-        self.conn = sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True,
-                                    check_same_thread=False, timeout=30)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA query_only=ON")
+        self._workers = set()
+        self._closing = False
+        self._open(readonly=True)
 
     def initialize_schema(self) -> None:
         pass
+
+    def ensure_schema(self, script: str, additions=None) -> None:
+        # Optional tables may be missing in older read-only snapshots.
+        return
 
     def execute(self, sql, params=()):
         raise PermissionError("the library is opened read-only")
@@ -50,7 +53,7 @@ class ReadOnlyRegistry(Registry):
 @contextmanager
 def open_library(db_path: str | Path) -> Iterator[ReadOnlyRegistry]:
     reg = ReadOnlyRegistry(db_path)
-    with closing(reg.conn):
+    with closing(reg):
         yield reg
 
 
@@ -147,7 +150,7 @@ def search(reg, base: str, knowledge_dir: Path | None, q: str, scope: str = "", 
     from . import search as srch
 
     ids = scope_ids(reg, scope)
-    hits = srch.search(reg, q, paper_ids=ids, limit=limit + 1, offset=offset, visible_only=True)
+    hits = srch.search(reg, q, paper_ids=ids, limit=limit + 1, offset=offset, visible_only=True, include_body=False)
     page_hits = hits[:limit]
     pids = sorted({h["paper_id"] for h in page_hits})
     rows = {r["id"]: r for r in reg.query(
@@ -192,7 +195,7 @@ def pdf_for(knowledge_dir: Path, reg, paper_id: int) -> Path | None:
     """The PDF the reader shows by default (published version first), if it is on this computer."""
     from . import versions
 
-    row = reg.get_paper(paper_id)
+    row = reg.one("SELECT kb_path FROM papers WHERE id=?", (paper_id,))
     if row is None:
         return None
     try:

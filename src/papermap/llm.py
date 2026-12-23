@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 import httpx
 
+from . import excluded_models
 from .config import Config, SIGN_IN_PROVIDERS
 from .registry import Registry
 
@@ -110,6 +111,7 @@ class LLMClient:
         eff = eff or self.config.effective_llm()
         client = client or self._get_client(eff)
         self.check_budget(eff)
+        excluded_models.refuse(self.config, eff)
         content: Any = user
         if images:
             import base64
@@ -154,6 +156,7 @@ class LLMClient:
         ``eff``/``client`` select another configured model (e.g. one squad role's model)."""
         eff = eff or self.config.effective_llm()
         client = client or self._get_client(eff)
+        excluded_models.refuse(self.config, eff)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         last_raw, last_err = "", ""
         for attempt in range(2):
@@ -367,11 +370,12 @@ def make_client(eff: dict[str, Any], timeout_s: float = 180) -> Any:
     if missing:
         raise LLMNotConfigured(f"LLM settings incomplete: missing {', '.join(missing)} (Settings page).")
     proto = eff["protocol"]
+    retries = 0 if eff.get("_single_attempt") is True else 3
     if proto in HTTP_CLIENTS:
-        return HTTP_CLIENTS[proto](eff["base_url"], eff["api_key"], timeout_s)
+        return HTTP_CLIENTS[proto](eff["base_url"], eff["api_key"], timeout_s, max_retries=retries)
     from openai import OpenAI
 
-    return OpenAI(api_key=eff["api_key"], base_url=eff["base_url"], timeout=timeout_s, max_retries=3)
+    return OpenAI(api_key=eff["api_key"], base_url=eff["base_url"], timeout=timeout_s, max_retries=retries)
 
 
 def _versioned(base: str, path: str) -> str:
@@ -388,7 +392,8 @@ class _HTTPClient:
     reports_deltas = True  # ``create`` takes ``on_delta`` and then streams
 
     def __init__(self, base_url: str, api_key: str, timeout_s: float,
-                 transport: httpx.BaseTransport | None = None):
+                 transport: httpx.BaseTransport | None = None, *, max_retries: int = 3):
+        self.max_retries = max_retries
         self.base = base_url.rstrip("/")
         self.api_key = api_key
         self.http = httpx.Client(timeout=timeout_s, transport=transport)
@@ -410,7 +415,7 @@ class _HTTPClient:
         json_mode = bool(response_format and response_format.get("type") == "json_object")
         url, headers, body = self.request(model, system, turns, max_tokens, temperature, json_mode, extra_body or {})
         delay = 2.0
-        for attempt in range(4):
+        for attempt in range(self.max_retries + 1):
             started = False
 
             def deliver(piece: str) -> None:
@@ -432,12 +437,12 @@ class _HTTPClient:
             except httpx.HTTPError as exc:
                 if started:  # part of the answer is already on screen: never start over silently
                     raise LLMHTTPError(0, f"the answer was cut off: {exc}") from exc
-                if attempt == 3:
+                if attempt == self.max_retries:
                     raise LLMHTTPError(0, str(exc)) from exc
                 time.sleep(delay)
                 delay *= 2
                 continue
-            if resp.status_code in (429, 500, 502, 503, 504, 529) and attempt < 3:
+            if resp.status_code in (429, 500, 502, 503, 504, 529) and attempt < self.max_retries:
                 time.sleep(delay)
                 delay *= 2
                 continue

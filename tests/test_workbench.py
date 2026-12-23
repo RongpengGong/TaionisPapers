@@ -1,4 +1,5 @@
 """工作台: snapshots and undo, the ACP session runner with a fake agent, permission policy, web routes (§20)."""
+import json
 import os
 import sys
 import time
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from papermap import remote_web
 from papermap.web.app import create_app
-from papermap.workbench import engines, snapshot, store
+from papermap.workbench import engines, models, snapshot, store
 from papermap.workbench.runner import Workbench, inside, request_paths
 
 from .test_pipeline import make_pipeline
@@ -266,3 +267,189 @@ def test_project_model_choice_is_listed_saved_and_applied(config, registry, benc
     bench.set_option(sid2, "model", "big")  # this conversation's own pick wins after a restart
     bench.close(sid2)
     assert bench.connect(sid2)["config"][0]["currentValue"] == "big"
+
+
+def test_codex_public_catalog_refresh_and_exclusions(config, bench, folders, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setenv("PAPERMAP_CONFIG", "private")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "private")
+    binary = tmp_path / "codex"
+    payload = {"models": [
+        {"slug": "one", "visibility": "list", "supported_reasoning_levels": [{"effort": "high"}]},
+        {"slug": "two", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}]},
+        {"slug": "private", "visibility": "hide"}, {"slug": "--invalid", "visibility": "list"}]}
+    log = tmp_path / "calls"
+    binary.write_text(f"""#!{sys.executable}
+import os,sys
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.179.0")
+    sys.exit(0)
+if sys.argv[1:] == ["login", "status"]:
+    print("Logged in with test account")
+    sys.exit(0)
+assert sys.argv[1:] == ['debug','models']
+assert not sys.stdin.read()
+assert 'PAPERMAP_CONFIG' not in os.environ and 'ANTHROPIC_API_KEY' not in os.environ
+with open({str(log)!r},'a') as f: print(os.getcwd(),file=f)
+print({json.dumps(payload)!r})
+""")
+    binary.chmod(0o755)
+    monkeypatch.setattr(engines, "_find", lambda k: str(binary) if k == "codex" else None)
+    config.raw["workbench"] = {"profiles": {"local_123456789abc": {"base": "codex", "label": "Role"}}}
+    row = bench.engine_options("codex", folders[0])
+    assert row["source"] == "live" and row["count"] == 2
+    assert row is bench.engine_options("local_123456789abc")
+    with pytest.raises(ValueError):
+        engines.validate_choices(row["config"], {"model": "one", "reasoning_effort": "low"})
+    assert len(log.read_text().splitlines()) == 1
+    assert log.read_text().strip() != folders[0] and not Path(log.read_text().strip()).exists()
+    config.raw["excluded_models"] = ["provider|ONE"]
+    filtered = bench.engine_options("codex")
+    assert filtered["config"][1]["levels"] == {"two": ["low"]}
+    with pytest.raises(ValueError):
+        engines.validate_choices(filtered["config"], {"model": "one"})
+    info = bench.catalog.refresh()
+    assert info["codex"]["count"] == 1 and info["local_123456789abc"] == info["codex"]
+    assert info["codex"]["path"] == str(binary) and info["codex"]["version"] == "0.179.0"
+    assert info["codex"]["login"] is True and "test account" not in str(info)
+    assert len(log.read_text().splitlines()) == 2
+    config.raw["excluded_models"].append("two")
+    assert bench.engine_options("codex")["error"] == "excluded"
+    config.raw["excluded_models"] = []
+    assert bench.engine_options("codex")["count"] == 2
+    monkeypatch.setattr(models, "TTL", 0)
+    bench.engine_options("codex")
+    assert len(log.read_text().splitlines()) == 3
+
+
+@pytest.mark.parametrize("detail,kind", [
+    ("Not logged in", "login"), ("error: unrecognized subcommand 'models'", "outdated"),
+    ("failed: Authorization: Bearer sk-do-not-expose", "command"), ("timed out", "timeout"),
+])
+def test_model_errors_and_codex_cache(bench, tmp_path, monkeypatch, detail, kind):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setattr(engines, "_find", lambda name: None)
+    assert bench.engine_options("codex")["error"] == "missing"
+    monkeypatch.setattr(engines, "_find", lambda name: "/fake/codex")
+    monkeypatch.setattr(models, "capture", lambda *args: (5, "", detail))
+    row = bench.engine_options("codex")
+    assert row["error"] == kind and row["count"] == 0
+    if kind == "command":
+        assert row["exit"] == 5 and "do-not-expose" not in str(row)
+    if kind == "outdated":
+        assert row["minimum"] == "0.122.0"
+    (tmp_path / "models_cache.json").write_text('{"models":[{"slug":"cache","visibility":"list"}]}')
+    row = bench.catalog.options("codex", refresh=True)
+    assert row["source"] == "cache" and row["count"] == 1 and row["error"] == kind
+
+
+def test_claude_sdk_and_fallback(bench, monkeypatch, tmp_path):
+    monkeypatch.setattr(models.claude_sdk, "command", lambda _: None)
+    monkeypatch.setattr(engines, "_find", lambda name: "/fake/" + name)
+    monkeypatch.setattr(models, "_sdk", lambda *_: None)
+    row = bench.engine_options("claude")
+    assert (row["error"], row["source"], row["count"]) == ("sdk", "aliases", 3)
+    monkeypatch.setattr(models, "_sdk", lambda *_: tmp_path / "sdk.mjs")
+
+    def capture(args, where, env, timeout):
+        assert args[0] == "/fake/node" and args[-1] == engines.argv(bench.config, "claude")[0]
+        assert "supportedModels()" in args[-3] and "yield " not in args[-3]
+        return 0, json.dumps([{"value": "opus", "supportedEffortLevels": ["xhigh"]},
+                              {"value": "haiku", "displayName": "Haiku"}]), ""
+
+    monkeypatch.setattr(models, "capture", capture)
+    row = bench.catalog.options("claude", refresh=True)
+    assert row["source"] == "live" and row["config"][1]["levels"] == {"opus": ["xhigh"], "haiku": []}
+    with pytest.raises(ValueError):
+        engines.validate_choices(row["config"], {"model": "haiku", "reasoning_effort": "xhigh"})
+
+
+def test_agy_quick_catalog_and_acp_authority(bench, monkeypatch):
+    monkeypatch.setattr(engines, "_find", lambda name: "/fake/agy")
+    monkeypatch.setattr(models, "capture", lambda *args: (0, "Fetching...\nmodel-a-low\tA low\nmodel-a-low\tA", ""))
+    row = bench.engine_options("agy")
+    assert row["count"] == 1 and len(row["config"]) == 1
+    cfg = [{"id": "model", "options": [{"value": "model-a"}]},
+           {"id": "thought_level", "category": "thought_level", "options": [{"value": "low"}]}]
+    assert models.acp_choices("agy", cfg, {"model": "model-a-low"}) == {"model": "model-a", "thought_level": "low"}
+    with pytest.raises(models.AcpError):
+        models.acp_choices("agy", cfg, {"model": "model-b-low"})
+
+
+def test_exclusions_cover_grouped_routes_and_connected_acp(config, bench, registry):
+    config.raw["excluded_models"] = ["deepseek-v4-flash", "big"]
+    options = models.filtered(config, DSH_MODELS)
+    assert engines._values(options[0]) == [("deepseek-account", '["deepseek-account","deepseek-flash"]')]
+    assert engines.defaults("dsh", options, {}) == {"model": '["deepseek-account","deepseek-flash"]'}
+    sid = store.create_session(registry, store.chat_project(registry), "custom")
+    bench.connect(sid)
+    assert bench.engine_options("custom", sid=sid)["source"] == "session"
+    with pytest.raises(models.AcpError):
+        bench.set_option(sid, "model", "big")
+    with pytest.raises(ValueError):
+        bench.select_models(sid, "custom", {"model": "big"})
+
+
+def test_detection_prefers_user_install_with_minimal_or_bundled_path(config, tmp_path, monkeypatch):
+    user = tmp_path / ".local/bin"
+    bundled = tmp_path / "Desktop.app/Contents/MacOS"
+    name = "codex.exe" if os.name == "nt" else "codex"
+    for folder in (bundled, user):
+        folder.mkdir(parents=True)
+        (folder / name).touch(mode=0o755)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    for path in (str(bundled), os.defpath):
+        monkeypatch.setenv("PATH", path)
+        assert engines.argv(config, "codex")[0] == str(user / name)
+
+
+def test_diagnostics_do_not_start_custom_commands_or_leak_account_details(config, bench, monkeypatch):
+    calls = []
+
+    def capture(args, where, env, timeout):
+        calls.append(args)
+        assert "PAPERMAP_CONFIG" not in env
+        if args[1] == "--version":
+            return 0, "2.1.353 (Claude Code)", ""
+        assert args[1:] == ["auth", "status", "--json"]
+        return 1, '{"loggedIn":false,"email":"private@example.com"}', ""
+
+    monkeypatch.setattr(engines, "_find", lambda k: "/fake/claude" if k == "claude" else None)
+    monkeypatch.setattr(models, "capture", capture)
+    data = bench.catalog.scan()
+    assert data["claude"] == {"path": "/fake/claude", "version": "2.1.353", "login": False}
+    assert data["custom"]["path"] == sys.executable
+    assert len(calls) == 2 and "example.com" not in str(data) and str(FAKE) not in str(data)
+
+
+def test_workbench_model_routes_require_csrf(config, registry, monkeypatch):
+    monkeypatch.setattr(engines, "_find", lambda _: None)
+    pipe, _ = make_pipeline(config, registry)
+    with TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765") as client:
+        csrf = _token(client)
+        for action in ("refresh", "diagnostics"):
+            path = "/api/workbench/engines/" + action
+            assert client.post(path, json={}).status_code in (400, 403)
+            assert client.post(path, json={"csrf": csrf}).json()["models"] == {}
+            assert remote_web.denied(path)
+        row = client.post("/api/workbench/engines/codex/options", json={"csrf": csrf}).json()
+        assert row["error"] == "missing"
+
+
+def test_custom_acp_label_follows_interface_language(config):
+    config.raw["appearance"] = {"language": "en"}
+    assert engines.spec(config, "custom")["label"] == "Custom ACP command"
+    config.raw["appearance"]["language"] = "de"
+    assert engines.spec(config, "custom")["label"] == "Eigener ACP-Befehl"
+
+
+def test_antigravity_exclusions_apply_to_combined_and_session_ids(config):
+    config.raw["excluded_models"] = ["model-a", "model-b-low"]
+    quick = models._agy("model-a-high\tA high\nmodel-b-low\tB low\nmodel-b-high\tB high")
+    assert engines._values(models.filtered(config, quick, agy_quick=True)[0]) == [("", "model-b-high")]
+    active = [{"id": "model", "currentValue": "model-b"},
+              {"id": "thought_level", "category": "thought_level", "currentValue": "low"}]
+    with pytest.raises(models.AcpError):
+        models.check_current(config, active, "agy")
+    active[1]["currentValue"] = "high"
+    models.check_current(config, active, "agy")

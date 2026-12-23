@@ -51,9 +51,16 @@ def _filter(registry: Registry, q: str = "", status: str = "", c: str = ""):
 
 def _facets(registry: Registry, q: str, status: str, c: str) -> dict:
     """Count each filter against the current search and collection, before paging."""
-    sql, params = _filter(registry, q, "", c)
-    grouped = registry.query("SELECT status, read_status, count(*) AS n, sum(starred) AS starred "
-                             + sql + " GROUP BY status, read_status", tuple(params))
+    if not q.strip() and c in ("", "trial"):
+        counts_by_state = registry.library_counts()
+        grouped = [r for r in counts_by_state if r["trial"] == (c == "trial") and r["status"] != "ignored"]
+        ignored = sum(r["n"] for r in counts_by_state if r["status"] == "ignored")
+    else:
+        sql, params = _filter(registry, q, "", c)
+        grouped = registry.query("SELECT status, read_status, count(*) AS n, sum(starred) AS starred "
+                                 + sql + " GROUP BY status, read_status", tuple(params))
+        deleted, params = _filter(registry, q, "ignored", c)
+        ignored = registry.one("SELECT count(*) AS n " + deleted, tuple(params))["n"]
     counts, reading = {}, {"starred": 0}
     for row in grouped:
         state, progress = row["status"], row["read_status"]
@@ -62,8 +69,6 @@ def _facets(registry: Registry, q: str, status: str, c: str) -> dict:
         reading["starred"] += row["starred"] or 0
     total = sum(counts.values())
     # Deleted papers are accessible in a separate filter, outside the active library total.
-    deleted, params = _filter(registry, q, "ignored", c)
-    ignored = registry.one("SELECT count(*) AS n " + deleted, tuple(params))["n"]
     if ignored:
         counts["ignored"] = ignored
     if status == "starred" or status.startswith("r:"):
@@ -81,19 +86,41 @@ def completed_ids(registry: Registry, collection: str) -> list[int]:
     return [r["id"] for r in registry.query("SELECT id " + sql + " ORDER BY id DESC", tuple(params))]
 
 
+def selected_range(registry: Registry, q: str, status: str, c: str, start: int, end: int) -> list[str]:
+    """Shift-selection spans unmounted rows. Never select records outside this filter."""
+    sql, params = _filter(registry, q, status, c)
+    lo, hi = sorted((start, end))
+    rows = registry.query("SELECT id " + sql + " AND id BETWEEN ? AND ? ORDER BY id DESC", (*params, lo, hi))
+    if not rows or rows[0][0] != hi or rows[-1][0] != lo:
+        return []  # the anchor left the filter or was removed
+    return [str(row[0]) for row in rows]
+
+
 def library_page(registry: Registry, q: str, status: str, c: str, *, focus: int | None = None,
-                 before: int | None = None, after: int | None = None, size: int = PAGE_SIZE) -> dict:
+                 before: int | None = None, after: int | None = None, size: int = PAGE_SIZE,
+                 start: int | None = None) -> dict:
     """Exclusive ID cursors stay stable when a new import arrives between two requests."""
     sql, params = _filter(registry, q, status, c)
-    extending = before is not None or after is not None
+    extending = before is not None or after is not None or start is not None
+    list_start = 0
     facets = {} if extending else _facets(registry, q, status, c)
 
     def fetch(bounds: str = "", *ids: int, ascending: bool = False):
+        if q.strip() and facets.get("list_total") == 0:
+            return []  # the aggregate already proved there are no matching rows
         order = "ASC" if ascending else "DESC"
         return registry.query(f"SELECT {_COLUMNS} {sql} {bounds} ORDER BY id {order} LIMIT ?",
                               (*params, *ids, size + 1))
 
-    if after is not None:
+    if start is not None:
+        # Only a distant scrollbar jump needs a position. Find its cursor
+        # using ids alone. Ordinary scrolling continues by exclusive id.
+        boundary = registry.one("SELECT id " + sql + " ORDER BY id DESC LIMIT 1 OFFSET ?",
+                                (*params, start - 1)) if start else None
+        batch = fetch("AND id < ?", boundary[0]) if boundary else ([] if start else fetch())
+        rows = batch[:size]
+        list_start, newer, older = start, bool(start and rows), len(batch) > size
+    elif after is not None:
         batch = fetch("AND id > ?", after, ascending=True)
         rows = batch[:size][::-1]
         newer, older = len(batch) > size, False
@@ -105,6 +132,7 @@ def library_page(registry: Registry, q: str, status: str, c: str, *, focus: int 
             around = fetch("AND id <= ?", focus)
             if around and around[0]["id"] == focus:
                 batch, newer = around, True
+                list_start = registry.one("SELECT count(*) " + sql + " AND id>?", (*params, focus))[0]
         rows, older = batch[:size], len(batch) > size
 
     labels: dict[int, list] = {}
@@ -117,4 +145,4 @@ def library_page(registry: Registry, q: str, status: str, c: str, *, focus: int 
             values = labels.setdefault(r["paper_id"], [])
             if len(values) < 3:
                 values.append(r)
-    return dict(papers=rows, labels=labels, newer=newer, older=older, extending=extending, list_c=c, **facets)
+    return dict(papers=rows, list_start=list_start, labels=labels, newer=newer, older=older, extending=extending, list_c=c, **facets)

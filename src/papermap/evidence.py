@@ -4,11 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 
-from .registry import Registry, now_iso
+from . import pdf_tasks
+from .registry import now_iso
 from .i18n import L
 
 STANCES = {"pending": L("待核对"), "supports": L("支持"), "opposes": L("相反")}
@@ -27,8 +29,24 @@ def _hash_revision(path, device, inode, size, mtime, ctime):
 
 
 def document_revision(path: Path) -> str:
+    # lru_cache may call its function more than once for simultaneous misses.
+    with pdf_tasks.key_lock(("sha256", str(path))):
+        return _revision(path)
+
+
+def _revision(path: Path) -> str:
     st = path.stat()
-    return _hash_revision(str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if os.name == "nt":
+        from .revision_cache import _windows_change
+
+        change = _windows_change(path)
+    else:
+        change = st.st_ctime_ns
+    if not st.st_ino or not change:
+        from .pdf_extract import sha256_file
+
+        return sha256_file(path)
+    return _hash_revision(str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, change)
 
 
 def valid_text(value, name, limit, required=True):

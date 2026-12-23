@@ -60,7 +60,8 @@
       const at = e.currentTarget.getBoundingClientRect();
       await loadChoices();
       window.pmMenu(e.clientX || at.left, e.clientY || at.bottom, [{ label: m.name + " · " + modelName(m) }, { text: t("直接问这位成员"), run: () => ask(m) },
-        { text: t("更换模型…"), run: () => pickModel(m) }, "-", { text: t("请他离开"), danger: true, run: () => act("member", { op: "remove", key: m.key }) }]);
+        { text: t("更换模型…"), run: () => pickModel(m) },
+        ...window.pmExcludeModel(m.model, () => { loading = null; loadChoices().then(refresh); }), "-", { text: t("请他离开"), danger: true, run: () => act("member", { op: "remove", key: m.key }) }]);
     }
     async function more(e) {
       const at = e.currentTarget.getBoundingClientRect();
@@ -72,6 +73,7 @@
     // the two ways to start; what is in the input goes along as the question
     async function begin(action) {
       if (state.active) { ui.say(t("请等这一轮说完，或先点「停止」。")); return; }
+      if (!ui.readyToAsk()) return;
       const text = ui.input.value.trim(), q = ui.quote();
       for (const b of bar.querySelectorAll("button")) b.disabled = true;
       loadChoices();

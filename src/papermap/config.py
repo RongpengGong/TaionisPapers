@@ -523,9 +523,9 @@ class Config:
 
 
 def default_config_path() -> Path:
-    if os.environ.get(CONFIG_ENV):
-        return _expand(os.environ[CONFIG_ENV])
-    return _expand(DEFAULT_DATA_DIR) / "config.yaml"
+    from .library_switch import selected
+    primary = _expand(os.environ[CONFIG_ENV]) if os.environ.get(CONFIG_ENV) else _expand(DEFAULT_DATA_DIR) / "config.yaml"
+    return selected(primary)
 
 
 def _migrate(data: dict[str, Any]) -> dict[str, Any]:

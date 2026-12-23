@@ -1,30 +1,40 @@
 {% extends "base.html" %}
 {% block title %}{{ _("写作 - Taionis Papers") }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/writing-review.css?v={{ static_v }}">{% endblock %}
 {% block content_class %}qa-content{% endblock %}
 {% block content %}
 <div class="qa-layout">
   <section class="qa-main">
-    <h2>{{ _("用库里的证据写一段") }}</h2>
+    <div class="row"><h2>{{ _("综合写作") }}</h2><span class="grow"></span>{% if not request.state.remote %}<a class="small" href="/workbench">{{ _("工作台 · Word 与 Excel") }} ↗</a>{% endif %}</div>
     <p class="muted small">{{ _("选一组论文（比如标了「引言可引用」的），写下这段要讲什么。模型只根据这些论文的卡片写，每句话都要标出处；标不出处的内容不写，缺的证据会单独列出来。写完可以复制、下载 Word 和 BibTeX，或者直接送去「引用核对」。") }}</p>
-    <div class="qa-ask">
+    <div class="qa-ask" id="w-setup">
       <textarea id="w_topic" rows="3" placeholder="{{ _("例如：引言第二段——肝细胞癌中成纤维细胞空间分布的已有证据，以及各研究之间的分歧") }}">{{ (current.topic if current else '')|keep }}</textarea>
       <div class="row write-opts">
         <select id="w_scope" title="{{ _("用哪些论文") }}">
           {% if ids %}<option value="" data-ids="{{ ids }}" selected>{{ _("列表里选中的论文") }}</option>{% endif %}
           {% for k, v in scopes %}<option value="{{ k }}" {{ 'selected' if k == scope }}>{{ v }}</option>{% endfor %}
         </select>
-        <select id="w_lang">{% for k, v in [('en', 'English'), ('zh', '中文'), ('de', 'Deutsch')] %}<option value="{{ k }}" {{ 'selected' if k == default_lang }}>{{ v }}</option>{% endfor %}</select>
+        <select id="w_lang">{% for k, v in [('en', 'English'), ('zh', '中文'), ('de', 'Deutsch')] %}<option value="{{ k }}" {{ 'selected' if k == (current.language if current else default_lang) }}>{{ v }}</option>{% endfor %}</select>
         <select id="w_len"><option value="short">{{ _("一段（约 120 词）") }}</option><option value="medium" selected>{{ _("一两段（约 250 词）") }}</option><option value="long">{{ _("三四段（约 500 词）") }}</option></select>
-        <select id="w_style"><option value="author_year">{{ _("作者-年份引用") }}</option><option value="numbered">{{ _("编号引用 [1]") }}</option></select>
+        <select id="w_style"><option value="author_year">{{ _("作者-年份引用") }}</option><option value="numbered" {{ 'selected' if current and current.style == 'numbered' }}>{{ _("编号引用 [1]") }}</option></select>
         <span class="grow"></span>
-        <button type="button" id="w_go">{{ _("开始写（⌘↩）") }}</button>
+        <button type="button" class="secondary" id="w-local" disabled>{{ _("本机手写") }}</button>
+        <button type="button" id="w_go" disabled>{{ _("开始写（⌘↩）") }}</button>
       </div>
+      <details class="w-panel" id="w-select">
+        <summary><b>{{ _("核对来源") }}</b> · <span id="w-n"></span></summary>
+        <p class="small muted">{{ _("按年份从新到旧列出最多 40 篇。模型起草时只发送本轮主题和勾选的文献卡片。本机手写无需模型。") }}</p>
+        <button type="button" id="w-all" disabled class="ghost-btn small">{{ _("全选") }}</button>
+        <button type="button" id="w-none" disabled class="ghost-btn small">{{ _("清空选择") }}</button>
+        <div id="w-choices"></div>
+      </details>
+      <p class="err-text small" id="w-status" role="status"></p>
     </div>
     <div id="w_out" class="qa-answer">{% if current %}{% include "_write_result.html" %}{% endif %}</div>
   </section>
   <aside class="qa-history">
     <h3>{{ _("草稿") }}</h3>
-    {% for h in history %}<a href="/write?id={{ h.id }}" class="qa-h {{ 'active' if current and current.id == h.id }}">{{ h.topic[:60] }}<i>{{ h.created_at[:10] }}</i><button type="button" class="qa-del" data-w-del="{{ h.id }}" title="{{ _("删除这段草稿") }}">×</button></a>{% else %}<p class="muted small">{{ _("还没有草稿。") }}</p>{% endfor %}
+    {% for h in history %}<a href="/write?id={{ h.id }}" class="qa-h {{ 'active' if current and current.id == h.id }}">{{ h.topic[:60] }}<i>{{ h.created_at[:10] }}</i><button type="button" class="qa-del" data-w-del="{{ h.id }}" data-write-init disabled title="{{ _("删除这段草稿") }}">×</button></a>{% else %}<p class="muted small">{{ _("还没有草稿。") }}</p>{% endfor %}
   </aside>
 </div>
 {% endblock %}
@@ -34,29 +44,142 @@
   const csrf = document.body.dataset.csrf;
   const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...b }) }).then(r => r.json()).catch(() => ({ ok: false }));
   const go = document.getElementById("w_go"), topic = document.getElementById("w_topic");
-  async function write() {
-    if (!topic.value.trim()) return;
-    const sc = document.getElementById("w_scope"), opt = sc.selectedOptions[0];
-    go.disabled = true; document.getElementById("w_out").innerHTML = `<p class="job-line"><span class="spinner"></span>${t("正在根据你的文献写…（通常 20–60 秒）")}</p>`;
-    const r = await post("/api/write", { topic: topic.value, scope: sc.value, ids: opt && opt.dataset.ids || "",
+  const sc = document.getElementById("w_scope"), choices = document.getElementById("w-choices");
+  const status = document.getElementById("w-status"), local = document.getElementById("w-local");
+  const readScope = () => ({scope:sc.value, ids:sc.selectedOptions[0]?.dataset.ids || ""});
+  const selected = () => Array.from(choices.querySelectorAll("input:checked"), el => el.value);
+  const review = document.getElementById("w-select");
+  const raw = document.getElementById("w-raw");
+  let loadId = 0, submitting = false;
+  function refresh() {
+    const n = selected().length;
+    document.getElementById("w-n").textContent = n + " / " + choices.children.length;
+    go.disabled = local.disabled = submitting || !n;
+    document.getElementById("w-all").disabled = document.getElementById("w-none").disabled =
+      submitting || choices.childElementCount === 0;
+  }
+  async function load() {
+    const mine = ++loadId;
+    status.textContent = "";
+    choices.replaceChildren(); refresh();
+    const res = await post("/api/write/sources", readScope());
+    if (mine !== loadId) return;
+    if (!res.ok) {
+      document.getElementById("w-n").textContent = res.message || t("连接 Taionis Papers 失败");
+      return;
+    }
+    const last = document.querySelectorAll("[data-insert]");
+    const keep = new Set(Array.from(document.querySelectorAll("#w-bibliography a"), a => +new URL(a.href).searchParams.get("id")));
+    for (const paper of res.papers) {
+      const row = document.createElement("label"), pick = document.createElement("input");
+      pick.type = "checkbox"; pick.value = paper.token;
+      pick.checked = mine !== 1 || !last.length || keep.has(paper.id);
+      row.append(pick,paper.author + " · " + (paper.year || "—") + " · " + paper.name);
+      choices.appendChild(row);
+    }
+    refresh();
+  }
+  sc.addEventListener("change",load);
+  choices.addEventListener("change",refresh);
+  for (const [id,on] of [["w-all",true],["w-none",false]]) {
+    document.getElementById(id).onclick = () => {
+      choices.querySelectorAll("input").forEach(i => i.checked = on); refresh();
+    };
+  }
+  load();
+  const dirty = () => raw && raw.value !== raw.defaultValue;
+  async function write(offline) {
+    if (go.disabled || submitting) return;
+    if (!topic.value.trim()) { status.textContent = t("请写下这段要讲什么"); topic.focus(); return; }
+    if (dirty()) { status.textContent = t("请先保存修改的正文。"); return; }
+    if (!offline && !review.open) {review.open = true; status.textContent = t("确认本轮来源后，再点一次开始写。"); return;}
+    submitting = true; sc.disabled = true; refresh();
+    status.textContent = offline ? "" : t("正在根据你的文献写…（通常 20–60 秒）");
+    if (!offline) window.dispatchEvent(new Event("pm-activity"));
+    const r = await post("/api/write", { topic:topic.value, ...readScope(), selected:selected(), local:offline,
       language: document.getElementById("w_lang").value, length: document.getElementById("w_len").value,
       style: document.getElementById("w_style").value });
-    go.disabled = false;
-    if (!r.ok) { document.getElementById("w_out").innerHTML = `<p class="err-text">${(r.message || t("出错了")).replace(/</g, "&lt;")}</p>`; return; }
-    location.href = "/write?id=" + r.id;
+    if (!r.ok || dirty()) {
+      submitting = false; sc.disabled = false; refresh();
+      if (r.ok) {
+        const link = document.createElement("a");
+        link.href = "/write?id=" + r.id;
+        link.textContent = t("查看新草稿");
+        status.replaceChildren(t("请先保存修改的正文。")," ",link);
+      } else status.textContent = r.message || t("出错了");
+      return;
+    }
+    location.href = "/write?id=" + r.id + (offline ? "#w-editor" : "#w_out");
   }
-  go.addEventListener("click", write);
-  topic.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") write(); });
+  go.addEventListener("click", () => write(false));
+  local.addEventListener("click", () => write(true));
+  topic.addEventListener("keydown", e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.isComposing) { e.preventDefault(); write(false); }
+  });
+  if (raw) {
+    const editor = document.getElementById("w-editor"), save = document.getElementById("w-save");
+    document.getElementById("w-edit").onclick = () => {editor.open = true;raw.focus();};
+    editor.addEventListener("click",e => {
+      const key = e.target.closest("[data-insert]")?.dataset.insert;
+      if (key) {
+        raw.setRangeText("[" + key + "]",raw.selectionEnd,raw.selectionEnd,"end");
+        raw.focus();
+      }
+    });
+    async function saveDraft(navigate) {
+      if (save.disabled) return false;
+      if (!navigate && !dirty()) return true;
+      save.disabled = true;
+      const snapshot = raw.value, error = document.getElementById("w-error");
+      error.textContent = "";
+      try {
+        const r = await post("/api/write/" + save.dataset.id + "/revise",{raw:snapshot});
+        if (!r.ok) {
+          error.textContent = r.message || t("出错了");
+          return false;
+        }
+        // Keep typing possible even while an earlier revision is being written.
+        // Further saves should descend from this version, including during quit.
+        save.dataset.id = r.id;
+        raw.defaultValue = snapshot;
+        if (raw.value !== snapshot) {
+          error.textContent = t("上一版已保存。刚输入的内容仍在编辑器里，请再保存一次。");
+          return false;
+        }
+        if (navigate) location.href = "/write?id=" + r.id + "#w_out";
+        return true;
+      } finally { save.disabled = false; }
+    }
+    save.onclick = () => saveDraft(true);
+    window.pmDraftFlush = () => saveDraft(false);
+    window.addEventListener("beforeunload",e => { if (dirty()) {e.preventDefault(); e.returnValue = true;} });
+  }
   document.addEventListener("click", async e => {
+    if (dirty() && e.target.closest(".write-tools :is(a,button):not(#w-edit),[data-w-del]")) {
+      e.preventDefault(); document.getElementById("w-editor").open = true;
+      document.getElementById("w-error").textContent = t("请先保存修改的正文。");
+      return;
+    }
     const del = e.target.closest("[data-w-del]");
-    if (del) { e.preventDefault(); if ((await post(`/api/write/${del.dataset.wDel}/delete`, {})).ok) del.closest("a").remove(); return; }
+    if (del) { e.preventDefault(); if (!await window.pmConfirm(t("删除这段草稿？"))) return; if ((await post(`/api/write/${del.dataset.wDel}/delete`, {})).ok) del.closest("a").remove(); return; }
     const copy = e.target.closest("[data-w-copy]");
     if (copy) { navigator.clipboard && navigator.clipboard.writeText(document.getElementById("w_md").value); window.pmToast && window.pmToast(t("已复制 Markdown")); return; }
     const style = e.target.closest("[data-w-style]");
-    if (style) { const r = await post(`/api/write/${style.dataset.id}/style`, { style: style.dataset.wStyle }); if (r.ok) location.reload(); return; }
+    if (style) { const r = await post(`/api/write/${style.dataset.id}/style`, { style: style.dataset.wStyle }); if (r.ok && !dirty()) location.reload(); return; }
     const chk = e.target.closest("[data-w-check]");
-    if (chk) { chk.disabled = true; const r = await post(`/api/write/${chk.dataset.wCheck}/check`, {}); if (r.ok) location.href = "/citecheck?id=" + r.run; else { chk.disabled = false; window.pmToast && window.pmToast(r.message || t("操作失败")); } }
+    if (chk) { chk.disabled = true; const r = await post(`/api/write/${chk.dataset.wCheck}/check`, {}); if (r.ok && !dirty()) location.href = "/citecheck?id=" + r.run;
+      else if (r.ok) { chk.disabled = false; window.pmToast?.(t("请先保存修改的正文。")); }
+      else { chk.disabled = false; window.pmToast && window.pmToast(r.message || t("操作失败")); } }
   });
+  // Only release controls that have a working handler. Missing sources stay disabled.
+  document.querySelectorAll("button[data-write-init]").forEach(b => {
+    b.disabled = false;
+    b.removeAttribute("data-write-init");
+  });
+  if (raw) {
+    raw.readOnly = false;
+    if (!raw.value) raw.focus();
+  }
 })();
 </script>
 {% endblock %}

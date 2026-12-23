@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import date, timedelta
 
-from . import tracking
+from . import screening, signals, tracking
 from .registry import Registry
 
 DEFAULT = 3
@@ -40,20 +40,26 @@ def _load(registry: Registry) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _lens_scores(registry: Registry) -> dict[int, dict]:
-    """The best screening score of each undecided candidate."""
+def _lens_scores(registry: Registry, config, ids=None) -> dict[int, dict]:
+    """Use only the current lens and language. Cached home visits load at most five papers."""
     if not registry.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='track_lens_scores'"):
         return {}
+    views = {v["id"]: v for v in screening.lenses(registry, config, with_pending=False) if not v["broken"]}
+    if not views:
+        return {}
     best: dict[int, dict] = {}
-    for r in registry.query("SELECT s.candidate_id, s.lens_id, s.score, s.reason, l.name FROM track_lens_scores s "
-                            "JOIN track_lenses l ON l.id=s.lens_id JOIN track_candidates c ON c.id=s.candidate_id "
-                            "WHERE c.status='new' ORDER BY s.score DESC, s.lens_id"):
-        best.setdefault(r["candidate_id"], dict(r))
+    subset = "" if ids is None else " AND s.candidate_id IN (SELECT value FROM json_each(?))"
+    for r in registry.query("SELECT s.* FROM track_lens_scores s JOIN track_candidates c ON c.id=s.candidate_id "
+                            "WHERE c.status='new' AND s.score BETWEEN 0 AND 10 AND trim(s.reason)<>''" + subset +
+                            " ORDER BY s.score DESC, s.lens_id", () if ids is None else (json.dumps(ids),)):
+        lens = views.get(r["lens_id"])
+        if lens and lens["sig"] == r["sig"] and r["candidate_id"] not in best:
+            best[r["candidate_id"]] = {**r, "name": lens["name"]}
     return best
 
 
-def choose(registry: Registry, n: int, skip: set[int]) -> list[int]:
-    ai = _lens_scores(registry)
+def choose(registry: Registry, n: int, skip: set[int], config=None) -> list[int]:
+    ai = _lens_scores(registry, config)
     ranked = []
     for c in registry.query("SELECT id, score, model_score, pub_date FROM track_candidates WHERE status='new'"):
         if c["id"] in skip:
@@ -84,21 +90,23 @@ def today(config, registry: Registry, day: date | None = None) -> dict | None:
     if not n:
         return None
     tracking.ensure_schema(registry)
+    read = signals.read_candidates(registry)
     day = day or date.today()
     with _lock:
         st = _load(registry)
         if st.get("date") != day.isoformat() or (not st.get("ids") and time.time() - st.get("at", 0) > RETRY_S):
             since = (day - timedelta(days=REST_DAYS)).isoformat()
             shown = {k: v for k, v in (st.get("shown") or {}).items() if v > since}
-            ids = choose(registry, n, {int(k) for k in shown})
+            ids = choose(registry, n, {int(k) for k in shown} | read, config)
             shown.update({str(i): day.isoformat() for i in ids})
             st = {"date": day.isoformat(), "ids": ids, "shown": shown, "at": time.time()}
             tracking._state(registry, KEY, json.dumps(st))  # noqa: SLF001
     ids = [int(i) for i in st.get("ids") or []]
     if not ids:
         return None
-    rows = [r for r in tracking._candidate_rows(registry, ids) if r["status"] == "new"]  # noqa: SLF001
-    ai = _lens_scores(registry) if rows else {}
+    rows = [r for r in tracking._candidate_rows(registry, ids)  # noqa: SLF001
+            if r["status"] == "new" and r["id"] not in read]
+    ai = _lens_scores(registry, config, ids) if rows else {}
     items = []
     for c in tracking._candidate_details(registry, rows):  # noqa: SLF001
         lens = ai.get(c["id"])

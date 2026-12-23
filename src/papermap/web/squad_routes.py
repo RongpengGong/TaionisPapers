@@ -8,7 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .. import chat, evidence
+from .. import chat, evidence, excluded_models
 from ..registry import now_iso
 from ..squad import proposals as props
 from ..squad import evaluate, models, roles, runtime, store, teams
@@ -150,6 +150,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         return out
 
     app.state.squad_chats = as_chats
+    app.state.squad_trash = lambda: [{"id": r["id"], "squad": True, "title": r["title"]} for r in store.runs(registry, 60, deleted=True)]
     app.state.squad_choices = lambda: {
         "templates": templates_view(), "teams": teams.teams(registry), "candidates": available(),
         "questions": evidence.questions(registry), "cap": models.settings(config).get("default_cap_usd", 0.5)}
@@ -260,7 +261,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
                 reply = (t["result"] or {}).get("reply")
                 t["reply_html"] = chat.page_links(md_html(reply)) if reply else ""
         return {"run": {k: run[k] for k in ("id", "status", "message", "cap_usd", "spent_usd", "estimate_usd", "calls",
-                                            "title", "goal", "result_path", "dropped", *LIVE_RUN)}, "now": now_iso(),
+                                            "title", "goal", "result_path", "dropped", "updated_at", *LIVE_RUN)}, "now": now_iso(),
                 "result_html": md_html(run["result_md"]) if run["result_md"] else "",
                 "tasks": tasks, "events": events, "proposals": store.proposals(registry, rid)}
 
@@ -272,6 +273,17 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         try:
             await run_in_threadpool(runtime.follow_up, pipeline, rid, str(body.get("to") or "lead"),
                                     str(body.get("text") or ""))
+        except ValueError as exc:
+            return problem(exc)
+        return {"ok": True}
+
+    @app.post("/api/squads/{rid}/resume")
+    async def squad_resume(request: Request, rid: int):
+        local_only(request)
+        body = await json_body(request)
+        get_run(rid)
+        try:
+            await run_in_threadpool(runtime.resume, pipeline, rid, body.get("confirmed"), str(body.get("updated_at", "")))
         except ValueError as exc:
             return problem(exc)
         return {"ok": True}
@@ -298,6 +310,19 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         if request.state.remote and not run["params"].get("from_phone"):
             raise HTTPException(403, tr("只能停止从手机发起的小队。"))
         runtime.stop(pipeline, rid)
+        return {"ok": True}
+
+    @app.post("/api/squads/{rid}/delete")
+    async def squad_delete(request: Request, rid: int):
+        """To "recently deleted" and back. The report file in the knowledge folder stays."""
+        local_only(request)
+        body = await json_body(request)
+        get_run(rid)
+        if body.get("restore"):
+            registry.execute("UPDATE squad_runs SET deleted='' WHERE id=?", (rid,))
+        else:
+            runtime.stop(pipeline, rid)
+            registry.execute("UPDATE squad_runs SET deleted=? WHERE id=?", (now_iso(), rid))
         return {"ok": True}
 
     @app.post("/api/squads/proposals/{pid}")
@@ -424,14 +449,13 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         run = get_run(rid)
         run["lead_model"] = model_label(run["lead_model"])
         names = member_labels_of(run)
-        label = (lambda k: names.get(k, k))
-        tasks = [{"key": x["key"], "member": label(x["member"]), "title": x["title"], "status": x["status"],
+        tasks = [{"key": x["key"], "member": names.get(x["member"], x["member"]), "title": x["title"], "status": x["status"],
                   **{k: x[k] for k in LIVE_TASK}, "model": model_label(x["model"])} for x in store.tasks(registry, rid)]
         pending = len(store.proposals(registry, rid, "pending"))
         return {"ok": True, "id": rid, "status": run["status"], "status_label": tr(STATUS.get(run["status"], run["status"])),
                 "template_label": run_label(run["template"], run["params"]), "title": run["title"],
                 "spent_usd": run["spent_usd"], "cap_usd": run["cap_usd"], "message": tr(run["message"]) if run["message"] else "",
-                "tasks": tasks, "pending": pending, "now": now_iso(), "lead_label": label("lead"),
+                "tasks": tasks, "pending": pending, "now": now_iso(), "lead_label": names.get("lead", "lead"),
                 **{k: run[k] for k in LIVE_RUN},
                 "result_html": chat.page_links(md_html(run["result_md"])) if run["result_md"] else ""}
 
@@ -513,6 +537,37 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
     def squad_models_probed():
         return {"probed": models.probed()}
 
+    @app.get("/api/models/excluded")
+    def models_excluded(request: Request):
+        """The "never use" list and the models that could still go on it (one row per model name)."""
+        local_only(request)
+        main = excluded_models.name_of(config.effective_llm().get("model") or "")
+        rows = {}
+        for m in models.roster(config, True, True):
+            name = excluded_models.name_of(m["model"])
+            if not m["main"] and name != main:
+                rows.setdefault(name, {"name": m["model"], "vendor": m["vendor"]})
+        return {"ok": True, "excluded": excluded_models.listed(config), "probing": not models.probed(),
+                "options": sorted(rows.values(), key=lambda r: (r["vendor"], r["name"]))}
+
+    @app.post("/api/models/excluded")
+    async def models_exclude(request: Request):
+        local_only(request)
+        body = await json_body(request)
+        key, action = str(body.get("model") or ""), body.get("action")
+        try:
+            if action == "add":
+                name = excluded_models.add(config, key)
+                registry.log("info", f"model excluded everywhere: {name}")
+            elif action == "remove":
+                excluded_models.remove(config, key)
+                registry.log("info", f"model allowed again: {key}")
+            else:
+                raise ValueError("未知操作。")
+        except ValueError as exc:
+            return problem(exc)
+        return {"ok": True, "excluded": excluded_models.listed(config)}
+
     @app.post("/api/squads/models/refresh")
     async def squad_models_refresh(request: Request):
         await json_body(request)
@@ -530,6 +585,8 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         evaluator = []
         for c in (body.get("evaluator") or [])[:3]:
             key, effort = str(c.get("model") or ""), str(c.get("effort") or "")
+            if excluded_models.banned(config, key):
+                continue
             if key not in known:
                 return problem("有一个角色选了还没有配置好的模型，请重新检查订阅后再选。")
             evaluator.append({"model": key, "effort": effort if effort in known[key]["efforts"] else ""})
@@ -599,7 +656,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         local_only(request)
         body = await json_body(request)
         try:
-            data = teams.clean_team(registry, body, await known_models())
+            data = teams.clean_team(registry, body, await known_models(), lambda key: excluded_models.banned(config, key))
             tid = int(body["id"]) if str(body.get("id") or "").isdigit() else None
             tid = teams.save_team(registry, data, tid)
         except ValueError as exc:
@@ -695,7 +752,7 @@ def mount_squads(app, config, registry, pipeline, render, json_body, md_html, tr
         if key and teams.get_agent(registry, key) is None:
             return problem("内置成员请在「小队设置」里修改，或者复制一份再改。")
         try:
-            data = teams.clean_agent(body, await known_models())
+            data = teams.clean_agent(body, await known_models(), lambda key: excluded_models.banned(config, key))
             key = teams.save_agent(registry, data, teams.get_agent(registry, key)["id"] if key else None)
         except ValueError as exc:
             return problem(exc)

@@ -293,15 +293,30 @@ def restore(config, registry: Registry, name: str, pipeline_lock=None) -> dict[s
             source = sqlite3.connect(db)
             try:
                 with registry._lock:  # noqa: SLF001
-                    # Restoring an older library must not re-authorize a revoked MCP client.
-                    credential = registry.conn.execute("SELECT * FROM mcp_read_credentials").fetchone()
+                    # A snapshot predating revocation must not re-authorize a client
+                    # or change consent to send queries to an alternate service.
+                    credentials = {table: registry.conn.execute(f"SELECT id,digest FROM {table}").fetchone()
+                                   for table in ("mcp_read_credentials", "extension_api_credentials")}
+                    automatic = None
+                    if registry.conn.execute("SELECT 1 FROM sqlite_master WHERE name='track_state'").fetchone():
+                        automatic = registry.conn.execute(
+                            "SELECT value FROM track_state WHERE key='pubmed_europepmc_auto'").fetchone()
                     source.backup(registry.conn)
                     registry.initialize_schema()
                     with registry.conn:
-                        registry.conn.execute("DELETE FROM mcp_read_credentials")
-                        if credential:
-                            registry.conn.execute("INSERT INTO mcp_read_credentials(id,digest) VALUES (?,?)",
-                                                  (credential["id"], credential["digest"]))
+                        # The database may come from another machine or an older library.
+                        registry.conn.execute("DELETE FROM maintenance_revisions")
+                        for table, credential in credentials.items():
+                            registry.conn.execute(f"DELETE FROM {table}")
+                            if credential:
+                                registry.conn.execute(f"INSERT INTO {table}(id,digest) VALUES (?,?)",
+                                                      (credential["id"], credential["digest"]))
+                        if automatic:
+                            registry.conn.execute("CREATE TABLE IF NOT EXISTS track_state(key TEXT PRIMARY KEY, value TEXT)")
+                            registry.conn.execute("INSERT OR REPLACE INTO track_state(key,value) VALUES (?,?)",
+                                                  ("pubmed_europepmc_auto", automatic["value"]))
+                        elif registry.conn.execute("SELECT 1 FROM sqlite_master WHERE name='track_state'").fetchone():
+                            registry.conn.execute("DELETE FROM track_state WHERE key='pubmed_europepmc_auto'")
             finally:
                 source.close()
             cfg_file = Path(tmp) / "config.yaml"

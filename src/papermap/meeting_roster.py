@@ -9,8 +9,8 @@ import json
 import re
 
 import httpx
-import openai
 
+from . import excluded_models
 from .llm import BudgetExceeded, LLMError, LLMHTTPError, PlanLimit
 from .meeting_chair import Unavailable
 from .squad import models
@@ -50,6 +50,8 @@ def note(turn) -> str:
 
 def passing(exc) -> bool:
     """Worth another try with the same model: the connection, a busy service, an empty answer."""
+    import openai
+
     if isinstance(exc, PlanLimit):
         return exc.transient
     if isinstance(exc, (httpx.HTTPError, openai.APIConnectionError, LLMError)):
@@ -67,6 +69,8 @@ def final(exc) -> bool:
 
 def plain(exc) -> str:
     """The reason in words a researcher can act on."""
+    import openai
+
     code = getattr(exc, "status_code", None)
     if isinstance(exc, (httpx.HTTPError, openai.APIConnectionError)) or isinstance(exc, LLMHTTPError) and code == 0:
         return "连不上它用的模型服务"
@@ -101,6 +105,24 @@ class Roster:
         """Give a new member the model the researcher set for this kind of work."""
         first = next(iter(self.spares(member["key"], level)), None) or dict(model=fallback, effort="")
         return {**member, **first, "level": level}
+
+    def reseat(self, room) -> dict:
+        """Members and a host stored with a model that is excluded by now get the next one for their work."""
+        if room.get("owner"):  # a phone runs this meeting with its own models
+            return room
+        if excluded_models.banned(self.config, room.get("chair_model") or ""):
+            lead = models.replacement(self.config, "lead")
+            room = {**room, "chair_model": lead["model"], "chair_effort": lead["effort"]}
+        return {**room, "members": self.allowed(room["members"])}
+
+    def allowed(self, members) -> list[dict]:
+        out = []
+        for m in members:
+            if excluded_models.banned(self.config, m.get("model") or ""):
+                role = m["key"] if m["key"] in models.ROLE_TIERS else LEVELS.get(m.get("level"), "reader")
+                m = {**m, **models.replacement(self.config, role)}
+            out.append(m)
+        return out
 
     def label(self, model, remote=False) -> str:
         return next((m["label"] for m in self.chair.roster(remote) if m["key"] == model), model)

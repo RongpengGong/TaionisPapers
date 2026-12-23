@@ -187,13 +187,19 @@ def start(pipeline, text: str) -> dict:
         _jobs[token] = job
 
     def run() -> None:
+        task = pipeline.registry.activity.start("references", "/")
+        task.progress(0, len(entries))
         try:
             for e in entries:
                 item = match(pipeline, e)
                 with _lock:
                     job["items"].append(item)
                     job["done"] += 1
+                task.progress(job["done"], job["total"])
         finally:
+            failed = job["done"] != job["total"] or any(i["status"] == "error" for i in job["items"])
+            unmatched = any(i["status"] == "not_found" for i in job["items"])
+            task.finish("error" if failed else "needs_review" if unmatched else "done")
             with _lock:
                 job["finished"] = True
 

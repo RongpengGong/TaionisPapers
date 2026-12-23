@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import evidence
+from . import evidence, pdf_tasks
 from .extract import LANGUAGE_RULES
 from .extract import load_prompt as _load_prompt
 from .llm import LLMClient
@@ -56,16 +56,25 @@ def _norm(text: str) -> str:
 def locate(page: pymupdf.Page, quote: str) -> list[list[float]] | None:
     """Rectangles (one per text line) of a quotation on a page, tolerant of line breaks,
     hyphenation and punctuation; None when the words are not on the page."""
-    words = page.get_text("words")
-    if not words or not quote.strip():
-        return None
+    return match_quote(prepare_words(page.get_text("words")), quote)
+
+
+def match_quote(index, quote: str):
+    return _match(index, _norm(quote.replace("-\n", "")))
+
+
+def prepare_words(words):
+    """Prepare a searchable page once for all claims that cite it."""
     flat, owner = [], []
     for k, w in enumerate(words):
         n = _norm(w[4])
         flat.append(n)
         owner.extend([k] * len(n))
-    hay = "".join(flat)
-    q = _norm(quote.replace("-\n", ""))
+    return "".join(flat), owner, words
+
+
+def _match(index, q: str):
+    hay, owner, words = index
     if len(q) < 12:
         return None
     start = hay.find(q)
@@ -86,6 +95,38 @@ def locate(page: pymupdf.Page, quote: str) -> list[list[float]] | None:
         r = lines.setdefault((block, line), [x0, y0, x1, y1])
         r[0], r[1], r[2], r[3] = min(r[0], x0), min(r[1], y0), max(r[2], x1), max(r[3], y1)
     return [[round(v, 2) for v in r] for r in lines.values()]
+
+
+def _place_quotes(pdf: Path, quotes: list[tuple[str, int | None]]) -> list:
+    """Prefer a cited page, then the earliest exact match. Visit each page at most once."""
+    answers = [None] * len(quotes)
+    pending = {i: q for i, (text, _) in enumerate(quotes) if len(q := _norm(text.replace("-\n", ""))) >= 12}
+    if not pending:
+        return answers
+    with pymupdf.open(pdf) as doc:
+        hints = {}
+        for i in pending:
+            hint = quotes[i][1]
+            if isinstance(hint, int) and 1 <= hint <= len(doc):
+                hints.setdefault(hint - 1, []).append(i)
+        # At most twelve page hints per card. Other pages can be discarded
+        # immediately, even when the file is a book.
+        prepared = {}
+        for page, indices in hints.items():
+            index = prepared[page] = prepare_words(doc[page].get_text("words"))
+            for i in indices:
+                if rects := _match(index, pending[i]):
+                    answers[i] = page, rects
+                    del pending[i]
+        for page in range(len(doc)):
+            if not pending:
+                break
+            index = prepared.get(page) or prepare_words(doc[page].get_text("words"))
+            for i in list(pending):
+                if rects := _match(index, pending[i]):
+                    answers[i] = page, rects
+                    del pending[i]
+    return answers
 
 
 # ------------------------------------------------------------------ inputs
@@ -144,57 +185,55 @@ def generate(config, registry: Registry, llm: LLMClient, paper_id: int, pdf: Pat
         lines.append("(none yet - only 'unchanged', 'first_intervention' or 'unrelated' are possible)")
     limit = int(config.llm.get("max_input_chars", 60000))
     lines += ["", f"NEW PAPER: {paper['title']} ({paper['first_author'] or '?'} {paper['year'] or ''})", "",
-              paper_text(pdf, limit)]
+              pdf_tasks.run(paper_text, pdf, limit)]
 
-    with pymupdf.open(pdf) as doc:
-        n_pages = len(doc)
+    def validate(data: dict) -> list[str]:
+        outcome = data.get("outcome")
+        if outcome not in OUTCOMES:
+            return [f"'outcome' must be one of {sorted(OUTCOMES)}"]
+        if outcome == "unrelated":
+            data["claims"] = []
+        claims, missing, proposals, quotes = [], [], [], []
+        for c in (data.get("claims") or [])[:4]:
+            if not isinstance(c, dict) or not str(c.get("text", "")).strip():
+                continue
+            start = len(quotes)
+            quotes.extend((str(nq.get("quote", "")).strip(), nq.get("page"))
+                          for nq in (c.get("new") or [])[:3] if isinstance(nq, dict))
+            proposals.append((c, range(start, len(quotes))))
+        matches = pdf_tasks.run(_place_quotes, pdf, quotes) if quotes else []
+        for c, indices in proposals:
+            anchors = []
+            for i in indices:
+                quote = quotes[i][0]
+                if matches[i]:
+                    p, rects = matches[i]
+                    anchors.append({"page": p, "quote": quote[:2000], "rects": rects})
+                else:
+                    missing.append(quote[:120])
+            old = list(dict.fromkeys(x for x in (c.get("old") or []) if x in tags))
+            if anchors:
+                claims.append({"text": str(c["text"]).strip()[:600], "new": anchors, "old": old})
+        if outcome != "unrelated" and not claims:
+            return ["None of the 'new' quotations could be found verbatim in the paper"
+                    + (f" (e.g. {missing[0]!r})" if missing else "")
+                    + ". Copy sentences exactly as they appear on the page."]
+        if outcome in NEEDS_OLD and not any(c["old"] for c in claims):
+            if not tags:
+                return [f"'{outcome}' compares with old evidence but there is none; "
+                        "use 'unchanged', 'first_intervention' or 'unrelated'."]
+            return [f"'{outcome}' needs at least one claim citing old evidence in 'old' (E tags)."]
+        data["claims"] = claims
+        data["headline"] = str(data.get("headline", "")).strip()[:600] or (claims[0]["text"] if claims else "")
+        data["comparability"] = "check" if data.get("comparability") == "check" else "comparable"
+        data["comparability_note"] = str(data.get("comparability_note", "")).strip()[:600]
+        return []
 
-        def validate(data: dict) -> list[str]:
-            outcome = data.get("outcome")
-            if outcome not in OUTCOMES:
-                return [f"'outcome' must be one of {sorted(OUTCOMES)}"]
-            if outcome == "unrelated":
-                data["claims"] = []
-            claims, missing = [], []
-            for c in (data.get("claims") or [])[:4]:
-                if not isinstance(c, dict) or not str(c.get("text", "")).strip():
-                    continue
-                anchors = []
-                for nq in (c.get("new") or [])[:3]:
-                    if not isinstance(nq, dict):
-                        continue
-                    quote = str(nq.get("quote", "")).strip()
-                    page = nq.get("page")
-                    pages = [page - 1] if isinstance(page, int) and 0 < page <= n_pages else []
-                    pages += [p for p in range(n_pages) if p not in pages]  # wrong page numbers happen
-                    for p in pages:
-                        rects = locate(doc[p], quote)
-                        if rects:
-                            anchors.append({"page": p, "quote": quote[:2000], "rects": rects})
-                            break
-                    else:
-                        missing.append(quote[:120])
-                old = list(dict.fromkeys(x for x in (c.get("old") or []) if x in tags))
-                if anchors:
-                    claims.append({"text": str(c["text"]).strip()[:600], "new": anchors, "old": old})
-            if outcome != "unrelated" and not claims:
-                return ["None of the 'new' quotations could be found verbatim in the paper"
-                        + (f" (e.g. {missing[0]!r})" if missing else "")
-                        + ". Copy sentences exactly as they appear on the page."]
-            if outcome in NEEDS_OLD and not any(c["old"] for c in claims):
-                if not tags:
-                    return [f"'{outcome}' compares with old evidence but there is none; "
-                            "use 'unchanged', 'first_intervention' or 'unrelated'."]
-                return [f"'{outcome}' needs at least one claim citing old evidence in 'old' (E tags)."]
-            data["claims"] = claims
-            data["headline"] = str(data.get("headline", "")).strip()[:600] or (claims[0]["text"] if claims else "")
-            data["comparability"] = "check" if data.get("comparability") == "check" else "comparable"
-            data["comparability_note"] = str(data.get("comparability_note", "")).strip()[:600]
-            return []
-
-        rule = LANGUAGE_RULES.get(config.content_language, LANGUAGE_RULES["zh"])
-        res = llm.chat_json(_load_prompt(PROMPT_VERSION).replace("{language_rule}", rule), "\n".join(lines),
-                            validate, purpose="update", paper_id=paper_id, max_tokens=3000)
+    rule = LANGUAGE_RULES.get(config.content_language, LANGUAGE_RULES["zh"])
+    res = llm.chat_json(_load_prompt(PROMPT_VERSION).replace("{language_rule}", rule), "\n".join(lines),
+                        validate, purpose="update", paper_id=paper_id, max_tokens=3000)
+    if evidence.document_revision(pdf) != revision:
+        raise ValueError("PDF 已经改变，请重新核对原文。")
     d = res.data
     claims = [{**c, "old": [_old_ref(tags[t]) for t in c["old"]]} for c in d["claims"]]
     with registry._lock, registry.conn:  # noqa: SLF001 - a regenerated card replaces the undecided one

@@ -1,0 +1,40 @@
+[package]
+name = "papermap-desktop"
+version = "1.0.2"
+license = "AGPL-3.0-or-later"
+publish = false
+edition = "2021"
+default-run = "PaperMap"
+
+[[bin]]
+name = "PaperMap"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+url = "2"
+uuid = {version="1", features=["v4"]}
+base64 = "0.23"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = {version = "0.3", default-features = false, features = ["NSArray", "NSGeometry", "NSString"]}
+objc2-app-kit = {version = "0.3", default-features = false, features = [
+    "NSAccessibilityProtocols", "NSApplication", "NSButton", "NSCell", "NSColor",
+    "NSControl", "NSEvent", "NSGradient", "NSGraphics", "NSImage", "NSLayoutConstraint",
+    "NSResponder", "NSScreen", "NSTitlebarAccessoryViewController", "NSView", "NSViewController", "NSWindow", "block2"
+]}
+dispatch2 = "0.3"

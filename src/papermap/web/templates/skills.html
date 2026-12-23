@@ -8,7 +8,7 @@
 {% if saved %}<div class="notice ok">{{ _("已保存。") }}</div>{% endif %}
 <form method="post" action="/skills" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <table>
+  <div class="pm-table-scroll"><table>
     <tr><th>{{ _("默认") }}</th><th>{{ _("技能") }}</th><th>{{ _("来源") }}</th><th>{{ _("说明") }}</th></tr>
     {% for sk in skills %}
     <tr class="{{ '' if sk.supported else 'muted' }}">
@@ -18,7 +18,7 @@
       <td class="small">{{ sk.description[:220] }}{% if sk.description|length > 220 %}…{% endif %}{% if not sk.supported %}<br><span class="err-text">{{ _("不支持：") }}{{ sk.reason }}</span>{% endif %}</td>
     </tr>
     {% endfor %}
-  </table>
+  </table></div>
   <p><label class="inline"><input type="checkbox" name="auto" value="1" {{ 'checked' if auto }}> {{ _("新论文生成卡片后，自动用默认技能解读（每篇会多花一次读全文的费用）") }}</label></p>
   <button>{{ _("保存") }}</button>
 </form>

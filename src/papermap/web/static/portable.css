@@ -1,0 +1,26 @@
+#transfer { max-width:1100px; margin:auto; container:transfer / inline-size; }
+#transfer h1 { margin:18px 0; font-size:26px; }
+#transfer h2 { font-size:18px; margin-top:0; }
+#transfer .card { padding:22px; border-radius:20px; margin-bottom:16px; }
+#transfer :is(h1,h2,h3) { overflow-wrap:anywhere; }
+#transfer .pt-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+#transfer .pt-line { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:9px 0; }
+#transfer label { display:block; font-size:13px; margin:10px 0 0; }
+#transfer input[type=password] { width:100%; margin-top:4px; }
+#transfer .pt-line :is(input,select) { flex:1 1 144px; min-width:0; }
+#transfer code { overflow-wrap:anywhere; white-space:normal; }
+#transfer p { line-height:1.75; margin:9px 0; overflow-wrap:anywhere; }
+#transfer button { margin:0; }
+#transfer [hidden] { display:none !important; }
+#pt-job progress { width:100%; height:12px; accent-color:var(--accent); margin:9px 0; }
+#pt-libraries article { border-top:1px solid var(--line); padding:10px 0; }
+#pt-libraries article b { color:var(--accent); }
+#pt-result ul { max-height:190px; overflow:auto; overflow-wrap:anywhere; }
+#pt-result li { margin:5px 0; }
+#pt-result :is(p,summary) { font-size:14px; }
+#pt-result summary { cursor:pointer; }
+#pt-job.error b { color:var(--warn); }
+@container transfer (max-width:780px) {
+  #transfer .pt-grid { display:block; }
+  #transfer .card { padding:16px; }
+}

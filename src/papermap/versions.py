@@ -17,7 +17,7 @@ from pathlib import Path
 import pymupdf
 from rapidfuzz import fuzz
 
-from . import library, supplements
+from . import library, pdf_tasks, supplements
 from .registry import Registry, now_iso
 
 SCHEMA = """
@@ -42,18 +42,14 @@ CREATE TABLE IF NOT EXISTS version_checks (
     created_at TEXT NOT NULL,
     UNIQUE(paper_id, item, ref_id, new_file)
 );
+CREATE INDEX IF NOT EXISTS ix_versions_paper ON pdf_versions(paper_id);
 """
 SAME, MOVED, CHANGED, MISSING = "same", "moved", "changed", "missing"
 FUZZY_OK = 80  # partial-ratio for "the same passage, reworded"
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        cols = {r[1] for r in registry.conn.execute("PRAGMA table_info(pdf_versions)")}
-        if "user_pick" not in cols:  # the PDF the user chose by hand is shown first, whatever its kind
-            registry.conn.execute("ALTER TABLE pdf_versions ADD COLUMN user_pick INTEGER NOT NULL DEFAULT 0")
-            registry.conn.commit()
+    registry.ensure_schema(SCHEMA, {"pdf_versions": {"user_pick": "INTEGER NOT NULL DEFAULT 0"}})
 
 
 def pick(registry: Registry, paper_id: int, file_id: int) -> None:
@@ -154,6 +150,11 @@ def locate(quote: str, pages: list[str]) -> tuple[str, int | None, str, float]:
     return MISSING, page, text if score >= 60 else "", score
 
 
+def _compare_passages(path: Path, quotes: list[str]):
+    pages = page_texts(path)
+    return [locate(text, pages) for text in quotes]
+
+
 def compare(knowledge_dir: Path, registry: Registry, paper_id: int, old_file: int, new_file: int,
             old_abstract: str = "", new_abstract: str = "") -> dict:
     """Check every excerpt / highlight made on ``old_file`` against ``new_file``."""
@@ -164,7 +165,6 @@ def compare(knowledge_dir: Path, registry: Registry, paper_id: int, old_file: in
     new_p = file_path(knowledge_dir, registry, paper_id, new_file)
     if old_p is None or new_p is None:
         return {}
-    pages = page_texts(new_p)
     old_rev = document_revision(old_p)
     items = [("evidence", r["id"], r["page"], r["quote"]) for r in registry.query(
         "SELECT id, page, quote FROM evidence_entries WHERE paper_id=? AND revision=? AND source!='region'", (paper_id, old_rev))]
@@ -173,8 +173,9 @@ def compare(knowledge_dir: Path, registry: Registry, paper_id: int, old_file: in
         "SELECT id, page, text FROM annotations WHERE paper_id=? AND (pdf_file=? OR (pdf_file IS NULL AND ?=?)) "
         "AND coalesce(text, '') != ''", (paper_id, old_file, old_file, original))]
     stats = {SAME: 0, MOVED: 0, CHANGED: 0, MISSING: 0}
-    for item, ref, page, text in items:
-        status, new_page, new_text, score = locate(text, pages)
+    matches = pdf_tasks.run(_compare_passages, new_p, [item[3] for item in items]) if items else []
+    for (item, ref, page, text), match in zip(items, matches):
+        status, new_page, new_text, score = match
         if status == SAME and new_page != page:
             status = MOVED
         stats[status] += 1

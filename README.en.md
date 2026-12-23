@@ -1,10 +1,12 @@
 # <img src="src/papermap/web/static/icon.png" width="56" align="center" alt=""> Taionis Papers
 
-Previously **PaperMap**. Existing libraries stay in `~/PaperMap`. Older downloads still contain `PaperMap.app` or `PaperMap.exe`.
+**A local research library for macOS and Windows.** Compare PDFs, save passages with their page numbers and check the citations in a draft. Your papers, notes and reading history stay in a library on your computer.
 
-**A local paper library, PDF reader and research writing tool for macOS and Windows.** Save a passage or figure under the question it helps answer. When you write about that question months later, you can get from a sentence in your draft back to the page you read.
+[Download Taionis Papers 1.0.2](https://github.com/RongpengGong/TaionisPapers/releases/tag/v1.0.2) · [What's new](docs/releases/v1.0.2.md#english) · [First steps](#try-it-with-one-paper)
 
-**Download for desktop**　[Mac · Apple Silicon](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-Windows.zip)
+**Try it for your next journal club.** Choose a collection in Meetings to bring in its papers and subcollections. In Workbench, ask an agent to find conflicting results. Follow the excerpts back to the PDFs before deciding what belongs in your notes. By default, you review proposed library edits before they run.
+
+Formerly **PaperMap**. Existing libraries still open from `~/PaperMap`. Back up your library and quit the previous app before upgrading. Remote AI services receive the material you send or authorize an agent to retrieve.
 
 [中文](README.md) · [User guide](docs/USAGE.en.md) · [Release notes](https://github.com/RongpengGong/TaionisPapers/releases) · [Report an issue](https://github.com/RongpengGong/TaionisPapers/issues)
 
@@ -156,7 +158,7 @@ Export writing as Word or Markdown and references as BibTeX or RIS.
 | --- | --- |
 | **A sourced deliverable → Agent squad** | In the meeting room, choose "Have a squad write a report". Assign a topic review, evidence check, new-paper triage or close reading. A lead divides the work, members search and read, and a critic examines the conclusions. Choose models by role, set a budget, follow progress and decide which proposals to accept. |
 | **A discussion → Meeting room** | Bring papers, fields or handbooks to a journal club or research group meeting. Agree on the participants and their roles with the chair. Call on a member, delegate a question one-to-one or open a submeeting whose findings come back to the parent discussion. Resume the meeting later and revise its minutes. |
-| **Work on project files → Workbench (preview)** | Not listed in the sidebar; tell Ask AI to "open the workbench". Select local project folders for a separately installed AI engine to read, analyse or edit. It can query your paper library with read-only access. Each prompt starts with a snapshot so you can undo changes to one file or an entire round. |
+| **Workbench** · Search and organize | Ask an agent to list unread papers, retrieve evidence or propose a collection. Review the affected papers before approving edits. Link a folder only when a task needs project files. Each agent uses its own account and quota. |
 
 ![The six meeting rooms cover weekly review, research group meetings, literature seminars, experimental design, manuscript workshops and open discussion.](docs/assets/screenshots/rooms-en.jpg)
 
@@ -185,7 +187,7 @@ Export writing as Word or Markdown and references as BibTeX or RIS.
 
 <a id="pair"></a>
 
-**Phone and tablet pairing.** If you already have the Android or HarmonyOS companion, scan the desktop pairing code on the same Wi-Fi network. Depending on the permissions you grant, you can download papers for offline reading, sync excerpts and reading progress, edit markings or delegate model requests to the computer. GitHub Releases currently distributes the three desktop builds linked above.
+**Phone and tablet pairing.** If you already have the Android or HarmonyOS companion, scan the desktop pairing code on the same Wi-Fi network. Depending on the permissions you grant, you can download papers for offline reading, sync excerpts and reading progress, edit markings or delegate model requests to the computer. Find available desktop builds on the release page linked above.
 
 **Choose permissions for the task.** Share the new-paper list for browsing on a tablet. Enable editing when the phone should accept papers or redraw figures. Grant processing separately when the phone should ask the desktop to translate or generate a paper card.
 
@@ -209,7 +211,21 @@ python -m pip install -e ".[dev,desktop]"
 papermap
 ```
 
-Run the tests with `python -m pytest -q` or start the web interface with `papermap serve --port 8799`. To package the desktop app, install `.[build]` and run `python packaging/build.py` on the target platform. [Developer and user guide](docs/USAGE.en.md)
+[Taionis Papers 0.9.0](docs/releases/v0.9.0.md) adds connection tests under **New papers → Sources and recovery**. If PubMed is temporarily unavailable, optionally send the affected search terms to Europe PMC. Automatic recovery is off by default. Each source keeps its own progress. Existing 0.8.0 libraries work directly.
+
+[Taionis Papers 0.8.0](docs/releases/v0.8.0.md) opens two PDFs side by side. Select 2 to 32 papers for local full-text search, evidence comparison and optional questions with linked quotations. The desktop restores the reading layout after a normal quit and keeps the existing 0.7.0 library and themes.
+
+[Taionis Papers 0.7.0](docs/releases/v0.7.0.md) streams all matches in a PDF. Use Enter and Shift+Enter to jump between them. Library search understands mixed terms such as `CD8+细胞`, preserves quoted phrases, and lets you page through results sorted by relevance or match count. Upgrade from 0.6.0 with the existing library.
+
+[Taionis Papers 0.6.0](docs/releases/v0.6.0.md) speeds up repeated PDF searches and long-document zoom. Rust stores glyph geometry, extracts search context and plans page image eviction. Highlights update by page. Upgrade directly from 0.5.0 with the existing library, themes and shortcuts.
+
+[Taionis Papers 0.5.0](docs/releases/v0.5.0.md) uses Rust and Tauri for desktop windows and menus. The library loads rows on demand and supports jumps by result number. Each window keeps up to eight paper tabs and two live PDF readers. A bundled Python service runs PDF, AI, translation and extension features.
+
+Run tests with `python -m pytest -q` or start the web interface with `papermap serve --port 8799`. The Rust core in [0.4.0](docs/releases/v0.4.0.md) manages database connections, transactions, job scheduling, search planning and ranking. The first open adds a type index to the existing SQLite library.
+
+Desktop builds include the compiled module. For a source build, install Rust with Cargo and run `python packaging/build_native.py --test`. Native ranking also needs a C compiler, SQLite extension headers and Python 3.12 or newer with extension loading support. Run `python -m papermap --check-native` to check each engine. Ranking falls back to SQLite when necessary.
+
+To package the desktop app, install `.[build]` and run `python packaging/build.py` on the target platform. Use `--python-only` if you have no Rust toolchain. [Developer and user guide](docs/USAGE.en.md) · [Performance tests](benchmarks/README.md)
 
 </details>
 
@@ -230,7 +246,7 @@ Taionis Papers is a personal side project, free and open source. If it saves you
 ## Acknowledgements
 
 * Metadata from [Crossref](https://www.crossref.org/) and [OpenAlex](https://openalex.org/); new literature from OpenAlex, [PubMed](https://pubmed.ncbi.nlm.nih.gov/) and [bioRxiv / medRxiv](https://www.biorxiv.org/); open-access full text from [PMC Open Access](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/).
-* PDF parsing with [PyMuPDF](https://pymupdf.readthedocs.io/), the note editor is built on [Tiptap](https://tiptap.dev/), the desktop window on [pywebview](https://pywebview.flowrl.com/).
+* PDF parsing with [PyMuPDF](https://pymupdf.readthedocs.io/), the note editor is built on [Tiptap](https://tiptap.dev/), the desktop window on [Tauri](https://tauri.app/) with [pywebview](https://pywebview.flowrl.com/) available for compatibility builds.
 * Thanks to [Claude](https://claude.ai) (Anthropic) for help during development.
 
 ## License

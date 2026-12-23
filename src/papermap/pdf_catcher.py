@@ -65,7 +65,9 @@ def match(pipeline, path: Path, armed: set[int]) -> int | None:
     if not waiting and not armed:
         return None
     try:
-        info = read_info(path, cache=cache_for(path, pipeline.config.data_dir))
+        from . import pdf_tasks
+
+        info = pdf_tasks.run(read_info, path, cache=cache_for(path, pipeline.config.data_dir))
     except Exception:  # noqa: BLE001 - a broken or partial download is simply not ours
         return None
     if info.error:
@@ -110,7 +112,7 @@ def catch(pipeline, path: Path, armed: set[int]) -> dict | None:
     pipeline.registry.log("info", f"PDF taken from the Downloads folder (the file there is left as it is): {path.name}",
                           pid)
     row = pipeline.registry.get_paper(pid)
-    threading.Thread(target=pipeline.process_attached, args=(pid,), name="catch-process", daemon=True).start()
+    pipeline.registry.start_worker(lambda: pipeline.process_attached(pid), "catch-process")
     return {"paper_id": pid, "title": row["title"] if row else "", "file": path.name}
 
 

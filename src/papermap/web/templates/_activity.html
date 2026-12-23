@@ -1,0 +1,23 @@
+<button hidden class="activity-fab" type="button" id="activity_fab" title="{{ _('后台任务') }}"
+        aria-controls="activity_panel" aria-haspopup="dialog" aria-expanded="false" aria-label="{{ _('后台任务') }}">
+  <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m3 6 1.4 1.4L7.5 4M11 6h10M11 12h10M11 18h10"/>
+    <circle cx="5" cy="12" r="1.35"/><circle cx="5" cy="18" r="1.35"/>
+  </svg>
+  <span id="activity_count" hidden></span>
+</button>
+<aside id="activity_panel" class="activity-panel" hidden role="dialog" aria-labelledby="activity_heading">
+  <header><h2 id="activity_heading">{{ _("后台任务") }}</h2>
+    <button class="icon-btn" type="button" id="activity_close" aria-label="{{ _('关闭') }}">×</button>
+  </header>
+  <div class="activity-views" role="group" aria-label="{{ _('后台任务') }}">
+    <button type="button" data-activity-view="current" aria-pressed="true">{{ _("当前任务") }} <span id="activity_live"></span></button>
+    <button type="button" data-activity-view="recent" aria-pressed="false">{{ _("最近 24 小时") }}</button>
+  </div>
+  <div class="activity-notice small" id="activity_error" role="status" hidden>
+    {{ _("暂时无法刷新任务。") }} <button type="button" id="activity_retry" class="ghost-btn">{{ _("刷新") }}</button>
+  </div>
+  <div class="activity-body" id="activity_body"><p class="muted small">{{ _("正在读取…") }}</p></div>
+  <footer class="muted small"><span id="activity_hint"></span><a href="/status">{{ _("状态检查") }} ↗</a></footer>
+</aside>

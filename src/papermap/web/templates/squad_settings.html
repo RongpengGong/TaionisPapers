@@ -12,12 +12,13 @@
       {% if not request.state.remote %}<button type="button" class="ghost-btn" id="sqs_refresh">{{ _("重新检查订阅") }}</button>{% endif %}</div>
     <p class="muted small">{{ _("你所有已登录的订阅和已填密钥的接口。「研发方」是模型出自哪家公司，和从哪个订阅用到它无关。") }}</p>
     {% if probing %}<p class="notice small" id="sqs_probing" data-probing>{{ _("正在检查已登录的订阅（Claude、ChatGPT、Antigravity 等），先显示已知的模型；检查完会自动刷新这一页。") }}</p>{% endif %}
-    <table class="sqs-table">
+    <div class="pm-table-scroll"><table class="sqs-table">
       <thead><tr><th>{{ _("研发方") }}</th><th>{{ _("渠道") }}</th><th>{{ _("模型") }}</th><th>{{ _("计费") }}</th><th>{{ _("推理强度") }}</th></tr></thead>
       <tbody>{% for m in roster %}<tr><td>{{ m.vendor }}</td><td>{{ m.channel }}</td><td>{{ m.model }}{% if m.main %} <span class="chip">{{ _("主模型") }}</span>{% endif %}</td>
         <td>{% if m.billing == 'subscription' %}{{ _("订阅额度") }}{% else %}${{ '%.2f'|format(m.price_in) }} / ${{ '%.2f'|format(m.price_out) }} {{ _("每百万 token（入 / 出）") }}{% endif %}</td>
         <td class="small">{{ m.efforts|join(' · ') or '—' }}</td></tr>{% endfor %}</tbody>
-    </table>
+    </table></div>
+    {% if not request.state.remote %}{% include "_excluded_models.html" %}{% endif %}
   </section>
 
   {% set by_key = {} %}{% for m in roster %}{% set _ = by_key.update({m.key: m}) %}{% endfor %}
@@ -54,7 +55,7 @@
         {% if review.data.deprecated %}<p class="small">{{ _("即将下架或不建议用") }}：{{ review.data.deprecated|join('、') }}</p>{% endif %}
         {% if review.data.missing %}<p class="small muted">{{ _("资料没覆盖到") }}：{{ review.data.missing|join('；') }}</p>{% endif %}
         <p class="small muted">{{ _("来源") }}：{% for src in review.sources %}<a href="{{ src.url }}" target="_blank" rel="noopener">[{{ src.id }}] {{ src.name }}</a>{% if not src.ok %} <span class="error">（{{ _("没抓到") }} {{ src.error }}）</span>{% endif %}{{ '；' if not loop.last }}{% endfor %}</p>
-        <table class="sqs-table">
+        <div class="pm-table-scroll"><table class="sqs-table">
           <thead><tr><th>{{ _("角色") }}</th><th>{{ _("现在") }}</th><th>{{ _("建议") }}</th><th>{{ _("理由") }}</th><th></th></tr></thead>
           <tbody>{% for role in role_order if role in review.data.roles %}{% set r = review.data.roles[role] %}{% set d = review.data.decisions[role] %}
           <tr data-review-role="{{ role }}"><td>{{ role_labels[role] }} <span class="chip tier-{{ role_tiers[role] }}">{{ tiers[role_tiers[role]] }}</span></td>
@@ -64,7 +65,7 @@
             <td class="sqs-decide">{% if d == 'pending' %}{% if not request.state.remote %}<button type="button" data-decide="adopt">{{ _("采纳") }}</button> <button type="button" class="secondary" data-decide="reject">{{ _("不采纳") }}</button>{% endif %}
               {% else %}<span class="chip">{{ _("已采纳") if d == 'adopted' else _("未采纳") }}</span>{% endif %}</td></tr>
           {% endfor %}</tbody>
-        </table>
+        </table></div>
         {% if review.status == 'ready' and not request.state.remote %}<div class="row"><span class="grow"></span><button type="button" class="ghost-btn" id="sqs_adopt_all">{{ _("剩下的全部采纳") }}</button></div>{% endif %}
       {% endif %}
     </div>
@@ -117,18 +118,18 @@
 
   <section class="card">
     <h3>{{ _("按当前设置，一次运行大约") }}</h3>
-    <table class="sqs-table"><tbody>{% for e in estimates %}<tr><td>{{ e.label }}</td><td class="small" data-estimate='{{ e|tojson }}'></td></tr>{% endfor %}</tbody></table>
+    <div class="pm-table-scroll"><table class="sqs-table"><tbody>{% for e in estimates %}<tr><td>{{ e.label }}</td><td class="small" data-estimate='{{ e|tojson }}'></td></tr>{% endfor %}</tbody></table></div>
   </section>
 
   <section class="card">
     <h3>{{ _("最近两周的成绩单") }}</h3>
     <p class="muted small">{{ _("原句被退回：摘录在 PDF 里找不到原文；删去的句子：报告里没有出处被删掉；提议：你接受 / 拒绝的条数。数字差的角色，可以换模型或补一条额外要求。") }}</p>
     {% if scorecards %}
-    <table class="sqs-table">
+    <div class="pm-table-scroll"><table class="sqs-table">
       <thead><tr><th>{{ _("角色") }}</th><th>{{ _("模型") }}</th><th>{{ _("任务") }}</th><th>{{ _("步数") }}</th><th>{{ _("费用") }}</th><th>{{ _("出错") }}</th><th>{{ _("原句被退回") }}</th><th>{{ _("删去的句子") }}</th><th>{{ _("提议 接受 / 拒绝") }}</th></tr></thead>
       <tbody>{% for c in scorecards %}<tr><td>{{ c.role_label }}</td><td class="small">{{ c.model }}</td><td>{{ c.tasks }}</td><td>{{ c.steps }}</td><td>${{ '%.3f'|format(c.usd) }}</td>
         <td>{{ c.errors or '' }}</td><td>{{ c.refused or '' }}</td><td>{{ c.dropped or '' }}</td><td>{{ c.accepted }} / {{ c.rejected }}{% if c.pending %} <span class="muted small">（{{ _("{n} 条待定", n=c.pending) }}）</span>{% endif %}</td></tr>{% endfor %}</tbody>
-    </table>
+    </table></div>
     {% else %}<p class="muted small">{{ _("最近两周还没有运行过小队。") }}</p>{% endif %}
   </section>
 </div>

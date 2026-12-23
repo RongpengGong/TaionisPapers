@@ -21,6 +21,7 @@
     <span class="muted small" id="sq_msg"></span>
     <span class="grow"></span>
     {% if not request.state.remote %}
+    <button type="button" class="secondary" id="sq_resume" hidden>{{ _("继续未完成步骤") }}</button>
     <label class="small">{{ _("费用上限") }} $<input type="number" id="sq_cap" min="0" max="50" step="0.1" value="{{ run.cap_usd }}" style="width:5em"></label>
     {% endif %}
     {% if not request.state.remote or phone_stop %}
@@ -72,5 +73,6 @@
   "stances": stances, "dimensions": dimensions}|tojson }}</script>
 {% endblock %}
 {% block scripts %}
+<script src="/static/meeting-chats.js?v={{ static_v }}" defer></script>
 <script src="/static/squad.js?v={{ static_v }}"></script>
 {% endblock %}

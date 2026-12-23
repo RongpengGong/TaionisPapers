@@ -1,12 +1,36 @@
 <div class="write-tools">
-  <button type="button" class="ghost-btn" data-w-copy>{{ _("复制 Markdown") }}</button>
+  <button class="secondary" type="button" id="w-edit" data-write-init disabled>{{ _("编辑正文") }}</button>
+  {% if current.parent %}<a class="ghost-btn" href="/write?id={{ current.parent }}">{{ _("上一版") }} ↗</a>{% endif %}
+  <button type="button" class="ghost-btn" data-w-copy data-write-init disabled>{{ _("复制 Markdown") }}</button>
   <a class="ghost-btn" href="/write/{{ current.id }}.docx">{{ _("下载 Word") }}</a>
   <a class="ghost-btn" href="/write/{{ current.id }}.bib">{{ _("下载 BibTeX") }}</a>
-  <button type="button" class="ghost-btn" data-w-style="{{ 'author_year' if current.style == 'numbered' else 'numbered' }}" data-id="{{ current.id }}">{{ _("改成作者-年份引用") if current.style == 'numbered' else _("改成编号引用") }}</button>
+  <button type="button" class="ghost-btn" data-write-init disabled data-w-style="{{ 'author_year' if current.style == 'numbered' else 'numbered' }}" data-id="{{ current.id }}">{{ _("改成作者-年份引用") if current.style == 'numbered' else _("改成编号引用") }}</button>
   <span class="grow"></span>
-  <button type="button" data-w-check="{{ current.id }}" title="{{ _("让模型逐句对照原文，检查每个引用是否真的支持这句话") }}">{{ _("核对这段的引用") }}</button>
+  <button type="button" data-write-init disabled data-w-check="{{ current.id }}" title="{{ _("让模型逐句对照原文，检查每个引用是否真的支持这句话") }}">{{ _("核对这段的引用") }}</button>
 </div>
+{% set a = current.audit %}
+<details class="w-panel" id="w-editor" {{ 'open' if not current.raw }}>
+  <summary>{{ _("正文与来源") }} · {{ a.sources|length }}</summary>
+  <textarea id="w-raw" readonly rows="8" maxlength="40000" placeholder="{{ _('写下正文，点击下方标记插入来源，例如 [P1][P2]。') }}">{{ current.raw }}</textarea>
+  <div class="row"><button id="w-save" data-write-init disabled type="button" data-id="{{ current.id }}">{{ _("另存为新版本") }}</button>
+    <span id="w-error" role="status" class="err-text small"></span></div>
+  <div id="w-bibliography">
+    {% for p in a.sources %}<div class="w-ref">
+      <button type="button" class="secondary small" data-insert="{{ p.marker }}" disabled{% if not p.missing %} data-write-init{% endif %}>[{{ p.marker }}]</button>
+      {% if p.missing %}{{ _("来源已移除") }}{% else %}
+      <div><a href="/?id={{ p.id }}">{{ p.title }}</a> · {{ p.year or '—' }} · {{ p.uses }}×
+        <p class="muted small">{{ p.excerpt }}</p></div>{% endif %}
+    </div>{% endfor %}
+  </div>
+</details>
+{% if current.raw %}
 <div class="md write-text">{{ current.html|safe }}</div>
+<details class="w-panel" id="w-review" {{ 'open' if a.count }}>
+  <summary><b>{{ _("论证初查") }}</b> · {{ _("带来源的句子") }} {{ a.cited }}/{{ a.total }} · {{ _("引用了") }} {{ a.used }} {{ _("篇") }} · {{ _("待复核") }} {{ a.count }}</summary>
+  <p class="muted small">{{ _("本机规则只提示可能的问题，无法判定原文是否支持结论。最多显示 200 项。") }}</p>
+  {% for item in a.issues %}<div class="w-issue"><b>{{ item.at }} {{ _(item.reason) }}</b><p>{{ item.detail }}</p></div>{% endfor %}
+</details>
+{% endif %}
 {% if current.gaps %}<div class="notice small"><b>{{ _("缺少证据：") }}</b>{% for g in current.gaps %}{{ g }}{% if not loop.last %}；{% endif %}{% endfor %}</div>{% endif %}
 {% if current.refs %}<h3>References</h3><div class="write-refs">{% for r in current.refs %}<div class="md">{{ r|safe }}</div>{% endfor %}</div>{% endif %}
 <p class="muted small">{{ current.model or '' }}{% if current.cost %} · ${{ "%.4f"|format(current.cost) }}{% endif %} · {{ _("引用了") }} {{ current.cited|length }} {{ _("篇") }}</p>

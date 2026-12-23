@@ -3,13 +3,33 @@
 (function () {
   const root = document.getElementById("reader"); if (!root) return;
   const pid = root.dataset.paper;
+  const studyFrame = window.frameElement?.hasAttribute("data-study-reader") ? window.frameElement : null;
+  if (studyFrame) {
+    root.classList.add("study-reader");
+    const notify = name => studyFrame.dispatchEvent(new CustomEvent(name, {detail:pid}));
+    const focusPane = () => {
+      if (!studyFrame.closest(".study-sheet")?.classList.contains("active")) notify("pm-study-focus");
+    };
+    document.addEventListener("pointerdown", focusPane, {passive:true});
+    document.addEventListener("focusin", focusPane);
+    document.addEventListener("wheel", focusPane, {passive:true});
+    document.addEventListener("keydown", event => {
+      focusPane();
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault(); event.stopImmediatePropagation(); notify("pm-study-search");
+      } else if (event.key === "Escape" && !document.querySelector("dialog[open]")) notify("pm-study-escape");
+    }, true);
+  }
   const csrf = document.body.dataset.csrf;
   const pagesEl = document.getElementById("pages");
   const toast = (m, t) => window.pmToast && window.pmToast(m, t);
   const COLORS = {};
   document.querySelectorAll(".dot-btn").forEach(b => COLORS[b.dataset.color] = getComputedStyle(b).getPropertyValue("--c").trim());
 
-  let info = null, zoom = 1, fitWidth = 800, anns = [];
+  let info = null, zoom = 1, fitWidth = 800, maxWidth = 0;
+  const annotations = new Map(), marksByPage = new Map();
+  let sheets = null, progress;
+  const loaded = new Set();
   if (document.body.classList.contains("bare")) root.classList.add("side-hidden");
   const pageEls = [];
   // Keep a small number of evicted pages' words for scrolling back.
@@ -53,11 +73,40 @@
     if(cropId) { showCrop(page,rect); return; }
     window.pmEvidence.capture({paper: pid, revision: info.revision, page, rects: [rect], preview, source: "region", quote: ""});
   });
-  const progress = window.pmReadingProgress(root, pagesEl, pageEls, csrf);
 
-  async function post(url, body) {
+  let parked = false;
+  const writes = new Set();
+  window.pmReaderFlush = async () => {
+    const pending = [...writes];
+    await progress?.flush();
+    if (pending.length && (await Promise.all(pending)).some(result => !result.ok)) return false;
+  };
+  if (studyFrame) window.pmStudySaving = () => writes.size > 0 || !!document.querySelector("#evidence-dialog[open]");
+  window.pmReaderSnapshot = () => {
+    if (!progress || !pageEls.length || !pagesEl.clientHeight) return null;
+    progress.flush();
+    return {...progress.position(), at:progress.at, zoom, revision:info.revision};
+  };
+  window.pmReaderPause = paused => {
+    parked = paused;
+    if (!paused) { requestAnimationFrame(() => relayout(computeFit)); prepareSearch(); }
+    else clearTimeout(warmTimer);
+  };
+
+  function post(url, body) {
+    const saving = !!studyFrame && /\/(annotations|clips)(\/|$)/.test(url);
+    const task = send(url, body, saving);
+    if (saving) {
+      writes.add(task);
+      task.finally(() => writes.delete(task));
+    }
+    return task;
+  }
+  async function send(url, body, saving) {
     try {
-      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }) });
+      const data = JSON.stringify({csrf, ...body});
+      const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:data,
+        keepalive:saving && data.length < 15000});
       return r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }));
     } catch { return { ok: false, message: t("网络错误") }; }
   }
@@ -66,21 +115,32 @@
   const ps = i => (fitWidth * zoom) / info.pages[i].w;   // CSS px per PDF point
   function computeFit() {
     const avail = pagesEl.clientWidth - (document.body.classList.contains("bare") ? 28 : 48);
-    const maxW = Math.max(...info.pages.map(p => p.w));
-    fitWidth = Math.max(300, Math.min(avail, 1100)) * (info.pages[0].w / maxW);
+    lastWidth = pagesEl.clientWidth;
+    fitWidth = Math.max(300, Math.min(avail, 1100)) * (info.pages[0].w / maxWidth);
   }
+  function sizePage(i) {
+    const p = info.pages[i], el = pageEls[i], s = ps(i);
+    if (sheets) sheets.position(el, i);
+    else { el.style.width = p.w * s + "px"; el.style.height = p.h * s + "px"; }
+    el.dataset.scale = s;
+    if (el.dataset.loaded) {
+      const words = el.querySelector(".text-layer").firstElementChild;
+      if (words) words.style.transform = `scale(${s})`;
+    }
+  }
+  let sharpenTimer = 0;
   function layout() {
-    info.pages.forEach((p, i) => {
-      const el = pageEls[i], s = ps(i);
-      el.style.width = p.w * s + "px"; el.style.height = p.h * s + "px";
-      el.dataset.scale = s;
-      if (el.dataset.loaded) {
-        loadImage(i);
-        const words = el.querySelector(".text-layer").firstElementChild;
-        if (words) words.style.transform = `scale(${s})`;
-        drawHighlights(i);
-      }
-    });
+    // Stretch the image already on screen during a gesture. Generate only the
+    // final PNG scale once the user pauses, keeping words and marks live.
+    clearTimeout(sharpenTimer);
+    if (loaded.size) sharpenTimer = setTimeout(() => {
+      if (!parked) loaded.forEach(loadImage);
+    }, 100);
+    if (sheets) {
+      sheets.resize(fitWidth * zoom);
+      loaded.forEach(sizePage);
+      requestWindow();
+    } else pageEls.forEach((_, i) => sizePage(i));
     document.getElementById("zoom_label").textContent = Math.round(zoom * 100) + "%";
   }
   function loadImage(i) {
@@ -93,13 +153,43 @@
     el.querySelector("img").src = `/api/reader/${pid}/page/${i}.png?scale=${scale}&revision=${encodeURIComponent(info.revision)}${pv ? "&pv=" + encodeURIComponent(pv) : ""}`;
   }
   function cacheOffscreen(el) {
-    if (!el._words) return;
+    if (!el._words && !sheets) return;
     recentWords.add(el);
     if (recentWords.size > 16) {
       const oldest = recentWords.values().next().value;
       recentWords.delete(oldest);
       delete oldest._words;
+      if (sheets) {
+        oldest.remove();
+        delete pageEls[+oldest.dataset.page];
+      }
     }
+  }
+  function unloadPage(i) {
+    const el = pageEls[i];
+    if (!loaded.has(i) || el._recognizing || el.querySelector(".region-drag")) return;
+    loaded.delete(i);
+    delete el.dataset.loaded; delete el.dataset.imgScale;
+    el.querySelector("img").removeAttribute("src");
+    el.querySelector(".text-layer").textContent = "";
+    el.querySelector(".hl-layer").textContent = "";
+    el.querySelector(".flash-layer").textContent = "";
+    if (sheets) el.hidden = true;
+    cacheOffscreen(el);
+  }
+  let windowQueued = false;
+  function requestWindow() {
+    if (!sheets || windowQueued) return;
+    windowQueued = true;
+    requestAnimationFrame(() => { windowQueued = false; updateWindow(); });
+  }
+  function updateWindow() {
+    if (!sheets || parked || !pagesEl.clientHeight) return;
+    const h = pagesEl.clientHeight;
+    const keepFirst = progress.position(-4000).page, keepLast = progress.position(h + 4000).page;
+    for (const i of loaded) if (i < keepFirst || i > keepLast) unloadPage(i);
+    const first = progress.position(-800).page, last = progress.position(h + 800).page;
+    for (let i = first; i <= last; i++) if (!loaded.has(i)) loadPage(i);
   }
   function setPageWords(i, result) {
     const el = pageEls[i];
@@ -108,14 +198,19 @@
     // A slow text or OCR result may arrive after the page was evicted.
     if (el.dataset.loaded) {
       buildText(i);
-      drawHighlights(i);
     } else cacheOffscreen(el);
     syncOcrButton();
   }
   async function loadPage(i) {
-    const el = pageEls[i];
-    if (!el.dataset.loaded) {  // (re)entering the view: image, words and highlights come back
+    const el = pageEls[i] || createPage(i);
+    if (!el.dataset.loaded) {
+      if (sheets) {
+        sheets.mount(el, i);
+        el.dataset.scale = ps(i);
+        el.hidden = false;
+      }
       el.dataset.loaded = "1";
+      loaded.add(i);
       recentWords.delete(el);
       loadImage(i);
       if (el._words) buildText(i);
@@ -128,6 +223,7 @@
         if (!response.ok) throw Error(t("无法读取本页文字。"));
         const result = await response.json();
         if (!Array.isArray(result.words)) throw Error(t("本页文字暂不可用。"));
+        if (pageEls[i] !== el) return;
         setPageWords(i, result);
         if (result.message && !result.words.length && +pageNo.value === i + 1) toast(result.message);
       } catch (error) {
@@ -160,7 +256,7 @@
       toast(error.message);
     } finally {
       el._recognizing = false;
-      syncOcrButton();
+      syncOcrButton(); requestWindow();
     }
   });
   function wordSeparator(current, next) {
@@ -192,63 +288,84 @@
     }
     layer.appendChild(frag);
   }
+  function bounds(i, rect, underline = false, flash = false) {
+    // Relative coordinates keep marks attached through resize without touching
+    // hundreds of highlight nodes or replacing the user's selected text.
+    const {w, h} = info.pages[i], [x, y, right, bottom] = rect;
+    const left = x / w * 100, top = y / h * 100;
+    const width = (right - x) / w * 100, height = (bottom - y) / h * 100;
+    if (underline) return `left:${left}%;top:calc(${bottom / h * 100}% - 2px);width:${width}%;height:2px`;
+    if (flash) return `left:calc(${left}% - 3px);top:calc(${top}% - 2px);width:calc(${width}% + 6px);height:calc(${height}% + 4px)`;
+    return `left:${left}%;top:${top}%;width:${width}%;height:${height}%`;
+  }
   function drawHighlights(i) {
-    const el = pageEls[i], layer = el.querySelector(".hl-layer"), s = ps(i);
-    layer.innerHTML = "";
+    if (!loaded.has(i)) return;
+    const layer = pageEls[i].querySelector(".hl-layer"), fragment = document.createDocumentFragment();
     if (activeEvidence?.page === i) {
-      for (const [x0, y0, x1, y1] of activeEvidence.rects) {
+      for (const rect of activeEvidence.rects) {
         const mark = document.createElement("div");
         mark.className = "evidence-source-mark" + (activeEvidence.source === "region" ? " region-mark" : "");
-        mark.style.cssText = `left:${x0 * s}px;top:${y0 * s}px;width:${(x1 - x0) * s}px;height:${(y1 - y0) * s}px`;
-        layer.appendChild(mark);
+        mark.style.cssText = bounds(i, rect);
+        fragment.appendChild(mark);
       }
     }
-    anns.filter(a => a.page === i).forEach(a => {
+    marksByPage.get(i)?.forEach(a => {
       a.rects.forEach((r, k) => {
-        const d = document.createElement("div");
+        const d = document.createElement("div"), underline = a.style === "underline";
         d.className = "hl"; d.dataset.ann = a.id;
-        d.style.cssText = a.style === "underline"  // made with the phone's underline pen
-          ? `left:${r[0] * s}px;top:${r[3] * s - 2}px;width:${(r[2] - r[0]) * s}px;height:2px;background:#e0464b;opacity:1`
-          : `left:${r[0] * s}px;top:${r[1] * s}px;width:${(r[2] - r[0]) * s}px;height:${(r[3] - r[1]) * s}px;background:${COLORS[a.color] || COLORS.yellow}`;
+        d.style.cssText = bounds(i, r, underline) + (underline ? ";background:#e0464b;opacity:1"
+          : `;background:${COLORS[a.color] || COLORS.yellow}`);
         if (a.note && k === a.rects.length - 1) { d.classList.add("has-note"); d.title = a.note; }
-        layer.appendChild(d);
+        fragment.appendChild(d);
       });
     });
+    layer.replaceChildren(fragment);
   }
 
   // ------------------------------------------------------------- loading
+  function createPage(i) {
+    const el = document.createElement("div");
+    el.className = "page"; el.dataset.page = i;
+    el.innerHTML = `<img decoding="async" draggable="false"><div class="hl-layer"></div><div class="text-layer"></div><div class="flash-layer"></div><span class="page-num">${i + 1}</span>`;
+    const img = el.querySelector("img");
+    img.alt = `${t("第")} ${i + 1} ${t("页")}`;
+    img.onerror = () => { delete el.dataset.imgScale; };
+    pageEls[i] = el;
+    return el;
+  }
   async function init() {
-    info = await (await fetch(`/api/reader/${pid}/info`)).json();
-    anns = info.annotations;
+    info = await (await fetch(`/api/reader/${pid}/info?compact=1`)).json();
+    info.annotations.forEach(indexMark);
+    delete info.annotations;
     ocrButton.hidden = !info.ocr_available;
-    syncOcrButton();
     document.getElementById("page_total").textContent = info.pages.length;
     pageNo.max = info.pages.length;
-    info.pages.forEach((p, i) => {
-      const el = document.createElement("div");
-      el.className = "page"; el.dataset.page = i;
-      el.innerHTML = `<img decoding="async" draggable="false"><div class="hl-layer"></div><div class="text-layer"></div><div class="flash-layer"></div><span class="page-num">${i + 1}</span>`;
-      const img = el.querySelector("img");
-      img.alt = `${t("第")} ${i + 1} ${t("页")}`;
-      img.onerror = () => { delete el.dataset.imgScale; };
-      pagesEl.appendChild(el); pageEls.push(el);
-    });
+    maxWidth = info.pages.reduce((w, p) => Math.max(w, p.w), 0);
+    pageEls.length = info.pages.length;
+    if (info.pages.length > 48) {
+      sheets = window.pmPageWindow(pagesEl, info.pages);
+    } else {
+      const fragment = document.createDocumentFragment();
+      info.pages.forEach((_, i) => fragment.appendChild(createPage(i)));
+      pagesEl.appendChild(fragment);
+    }
+    progress = window.pmReadingProgress(root, pagesEl, sheets?.boxes || pageEls, csrf);
+    syncOcrButton();
+    const previous = window.frameElement?._pmPosition;
+    const valid = previous && previous.revision === info.revision && Number.isInteger(previous.page)
+      && previous.page >= 0 && previous.page < info.pages.length && Number.isFinite(previous.offset)
+      && previous.offset >= 0 && previous.offset <= 1;
+    if (valid && Number.isFinite(previous.zoom)) zoom = Math.max(0.5, Math.min(3, previous.zoom));
     computeFit(); layout();
-    const io = new IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting) loadPage(+e.target.dataset.page); }),
-      { root: pagesEl, rootMargin: "800px 0px" });
-    pageEls.forEach(el => io.observe(el));
-    // Far from the view, drop a page's picture and word layer. Long PDFs
-    // otherwise keep every decoded page and thousands of word boxes alive, and scrolling stutters.
-    const far = new IntersectionObserver(entries => entries.forEach(e => {
-      const el = e.target;
-      if (e.isIntersecting || !el.dataset.loaded) return;
-      cacheOffscreen(el);
-      delete el.dataset.loaded; delete el.dataset.imgScale;
-      el.querySelector("img").removeAttribute("src");
-      el.querySelector(".text-layer").textContent = "";
-      el.querySelector(".hl-layer").textContent = "";
-    }), { root: pagesEl, rootMargin: "4000px 0px" });
-    pageEls.forEach(el => far.observe(el));
+    if (!sheets) {
+      const io = new IntersectionObserver(entries => entries.forEach(e => {
+        if (e.isIntersecting) loadPage(+e.target.dataset.page);
+      }), {root:pagesEl, rootMargin:"800px 0px"});
+      const far = new IntersectionObserver(entries => entries.forEach(e => {
+        if (!e.isIntersecting) unloadPage(+e.target.dataset.page);
+      }), {root:pagesEl, rootMargin:"4000px 0px"});
+      pageEls.forEach(el => { io.observe(el); far.observe(el); });
+    }
     renderToc(); renderAnnList();
     const start = Math.max(1, Math.min(info.pages.length, +root.dataset.start || 1));
     const find = (root.dataset.find || "").replace(/"/g, "").trim();
@@ -275,16 +392,39 @@
     } else if (evidenceId) {
       await openEvidence(evidenceId, start - 1);
     } else if (find) {  // opened from full-text search: show the hits on that page
-      const q = find.split(/\s+/).sort((a, b) => b.length - a.length)[0];
+      const q = params.get("phrase") === "1" ? find : find.split(/\s+/).sort((a, b) => b.length - a.length)[0];
       searchInput.value = q;
       goto(start - 1);
       search(q, start - 1);
     } else if (root.dataset.start !== "") {
       goto(start - 1);
     } else {
-      progress.restore();
+      progress.restore(valid ? previous : null);
     }
+    updateWindow();
     progress.start();
+    if (!find) prepareSearch();
+    if (studyFrame) {
+      window.pmStudyLocate = (target, keep) => {
+        if (target.revision !== info.revision || !info.pages[target.page]) return false;
+        const {page, rects, quote, source} = target;
+        relayout(computeFit);
+        goto(page, rects[0]);
+        for (const rect of rects.slice(1)) flash(page, rect);
+        if (rects.length) {
+          const left = pageEls[page].getBoundingClientRect().left - pagesEl.getBoundingClientRect().left;
+          const scale = ps(page);
+          if (left + rects[0][0] * scale < 0 || left + rects[0][2] * scale > pagesEl.clientWidth) {
+            pagesEl.scrollLeft += left + rects[0][0] * scale - 24;
+          }
+          if (keep && quote) window.pmEvidence.capture({
+            paper:pid, revision:info.revision, page, rects, quote, source:source === "ocr" ? "ocr" : "native"
+          });
+        }
+        return true;
+      };
+      studyFrame.dispatchEvent(new CustomEvent("pm-study-ready", {detail:pid}));
+    }
   }
 
   window.pmGotoPage = i => goto(i);
@@ -298,9 +438,10 @@
     if (ask && window.parent !== window && window.parent.pmChatAsk) ask.hidden = false;
   } catch (err) { /* cross-origin parent */ }
   function goto(i, rect) {
-    const el = pageEls[i]; if (!el) return;
+    const el = (sheets?.boxes || pageEls)[i]; if (!el) return;
     const s = ps(i);
     pagesEl.scrollTop = el.offsetTop - 12 + (rect ? Math.max(0, rect[1] * s - 120) : 0);
+    if (sheets) { loadPage(i); requestWindow(); }
     if (rect) flash(i, rect);
   }
   async function openEvidence(id, fallbackPage, url) {
@@ -340,9 +481,9 @@
     document.getElementById("evidence_location").hidden = true;
   });
   function flash(i, r) {
-    const layer = pageEls[i].querySelector(".flash-layer"), s = ps(i);
+    const layer = pageEls[i].querySelector(".flash-layer");
     const d = document.createElement("div"); d.className = "flash";
-    d.style.cssText = `left:${r[0] * s - 3}px;top:${r[1] * s - 2}px;width:${(r[2] - r[0]) * s + 6}px;height:${(r[3] - r[1]) * s + 4}px`;
+    d.style.cssText = bounds(i, r, false, true);
     layer.appendChild(d); setTimeout(() => d.remove(), 2200);
   }
 
@@ -355,9 +496,11 @@
     scrollQueued = true;
     requestAnimationFrame(() => {
       scrollQueued = false;
+      updateWindow();
+      const boxes = sheets?.boxes || pageEls;
       const mid = pagesEl.scrollTop + pagesEl.clientHeight / 3;
       let lo = 0, hi = pageEls.length - 1;
-      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pageEls[m].offsetTop <= mid) lo = m; else hi = m - 1; }
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (boxes[m].offsetTop <= mid) lo = m; else hi = m - 1; }
       if (lo === shownPage) return;
       shownPage = lo;
       if (document.activeElement !== pageNo) pageNo.value = lo + 1;
@@ -393,7 +536,9 @@
       // Page gaps, margins and centering don't scale. Anchor to a point on the
       // actual paper, not the top of the document (drift grows on later pages).
       const view = pagesEl.getBoundingClientRect();
-      const page = pageEls[progress.position(a.clientY - view.top).page];
+      const i = progress.position(a.clientY - view.top).page;
+      if (sheets && !loaded.has(i)) loadPage(i);
+      const page = pageEls[i];
       const before = page.getBoundingClientRect();
       const x = (a.clientX - before.left) / before.width;
       const y = (a.clientY - before.top) / before.height;
@@ -421,9 +566,17 @@
   document.getElementById("toggle_side").onclick = () => {
     root.classList.toggle("side-hidden"); requestAnimationFrame(() => relayout(computeFit));
   };
-  let resizeT; window.addEventListener("resize", () => {
-    clearTimeout(resizeT); resizeT = setTimeout(() => relayout(computeFit), 150);
-  });
+  let resizeT, lastWidth = 0;
+  function onResize() {
+    if (parked || !info || !pagesEl.clientWidth) return;
+    requestWindow();
+    if (lastWidth === pagesEl.clientWidth) return;
+    lastWidth = pagesEl.clientWidth;
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (!parked) relayout(computeFit); }, 100);
+  }
+  window.addEventListener("resize", onResize);
+  if (window.ResizeObserver) new ResizeObserver(onResize).observe(pagesEl);
   document.addEventListener("keydown", e => {
     if (!(e.metaKey || e.ctrlKey)) return;
     if (e.key === "=" || e.key === "+") { e.preventDefault(); setZoom(zoom + 0.15); }
@@ -448,57 +601,233 @@
     const a = e.target.closest(".toc-item"); if (!a) return; e.preventDefault(); goto(+a.dataset.page);
   });
   const searchInput = document.getElementById("search_q"), results = document.getElementById("search_results");
-  let searchRequest = null, hits = [];
+  const searchNav = document.getElementById("search_nav"), searchRange = document.getElementById("search_range");
+  const previousHit = document.getElementById("search_prev"), nextHit = document.getElementById("search_next");
+  const backHits = document.getElementById("search_back"), moreHits = document.getElementById("search_more");
+  const pageSize = 60;
+  let searchRequest = null, hits = [], phrase = "", currentHit = -1, firstRow = 0, progressText = "";
+  let warmTimer, lastWarm = 0;
+  function prepareSearch(delay = 600) {
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => {
+      if (!info || parked || document.hidden || !pagesEl.clientHeight || searchRequest || Date.now()-lastWarm < 90000) return;
+      lastWarm = Date.now();
+      fetch(`/api/reader/${pid}/prepare-search`, {headers:{"X-PaperMap-Revision":info.revision}}).catch(() => {});
+    }, delay);
+  }
+  function searchable(q) {
+    return [...q].length >= 2 || /^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]$/u.test(q);
+  }
   function clearSearch() {
     searchRequest?.abort();
     searchRequest = null;
-    hits = [];
+    hits = []; phrase = ""; currentHit = -1; firstRow = 0; progressText = "";
     results.textContent = "";
+    if (searchNav) searchNav.hidden = searchRange.hidden = true;
+  }
+  function drawHits(reveal = false) {
+    const n = hits.length, end = Math.min(firstRow + pageSize, n);
+    if (searchNav) {
+      searchNav.hidden = !n && !progressText;
+      const label = currentHit < 0 ? "" : `${currentHit + 1} / `;
+      document.getElementById("search_count").textContent =
+        (n ? `${label}${n} ${t("处")}` : "") + (progressText ? (n ? " · " : "") + progressText : "");
+      previousHit.disabled = !n || (!!progressText && currentHit <= 0);
+      nextHit.disabled = !n || (!!progressText && currentHit === n - 1);
+      searchRange.hidden = n <= pageSize;
+      backHits.disabled = firstRow === 0;
+      moreHits.disabled = end >= n;
+      document.getElementById("search_window").textContent = `${firstRow + 1}–${end} / ${n}`;
+    }
+    if (!n) {
+      results.textContent = "";
+      if (!progressText) results.innerHTML = `<p class="muted small pad">${t("没有找到。")}</p>`;
+      return;
+    }
+    // Append only the visible slice. Do not steal focus or reset scroll as later pages arrive.
+    if (+results.firstElementChild?.dataset.k !== firstRow) {
+      results.textContent = "";
+      results.scrollTop = 0;
+    }
+    const start = firstRow + results.childElementCount;
+    if (start < end) results.insertAdjacentHTML("beforeend", hits.slice(start, end).map((h, k) =>
+      `<a href="#" class="hit" data-k="${start + k}"><b>p.${h.page + 1}</b> ${esc(h.context)}</a>`).join(""));
+    const active = results.children[currentHit - firstRow];
+    const old = results.querySelector("[aria-current]");
+    if (old !== active) {
+      old?.removeAttribute("aria-current");
+      active?.setAttribute("aria-current", "true");
+    }
+    if (active && reveal) active.scrollIntoView({block:"nearest"});
+  }
+  function jumpHit(k) {
+    if (!hits[k]) return;
+    currentHit = k;
+    firstRow = Math.floor(k / pageSize) * pageSize;
+    drawHits(true);
+    goto(hits[k].page, hits[k].rect);
+  }
+  function stepHit(delta) {
+    const n = hits.length;
+    if (!n) return;
+    const k = currentHit < 0 ? (delta > 0 ? 0 : -1) : currentHit + delta;
+    if (progressText && (k < 0 || k >= n)) return; // wrap only once the real end is known
+    jumpHit((k + n) % n);
   }
   async function search(q, targetPage) {
+    clearTimeout(warmTimer);
     clearSearch();
+    if (!searchable(q)) return;
+    phrase = q;
     const request = searchRequest = new AbortController();
     const top = pagesEl.scrollTop;
-    results.innerHTML = `<p class="muted small pad">${t("搜索中…")}</p>`;
-    try {
-      const response = await fetch(`/api/reader/${pid}/search?q=${encodeURIComponent(q)}`, {signal: request.signal});
-      if (!response.ok) throw Error();
-      const data = await response.json();
+    let complete = false, changed = false;
+    progressText = t("搜索中…");
+    drawHits();
+    function receive(batch) {
       if (request.signal.aborted) return;
-      if (!Array.isArray(data)) throw Error();
-      hits = data;
-      results.innerHTML = hits.length ? `<p class="muted small pad">${hits.length} ${t("处")}</p>` + hits.map((h, k) =>
-        `<a href="#" class="hit" data-k="${k}"><b>p.${h.page + 1}</b> ${esc(h.context)}</a>`).join("") : `<p class="muted small pad">${t("没有找到。")}</p>`;
-      if (pagesEl.scrollTop !== top) return;  // the reader has moved on
-      const targets = targetPage === undefined ? hits.slice(0, 1) : hits.filter(h => h.page === targetPage);
-      if (targets.length) goto(targets[0].page, targets[0].rect);
-      targets.slice(1).forEach(h => flash(h.page, h.rect));
+      if (batch?.error === "revision") changed = true;
+      if (complete || !Array.isArray(batch?.hits) || typeof batch.done !== "boolean") throw Error();
+      const start = hits.length;
+      for (const hit of batch.hits) hits.push(hit);
+      complete = batch.done;
+      progressText = complete ? "" : `${t("搜索中…")} ${batch.scanned}/${batch.pages}`;
+      if (currentHit < 0 && pagesEl.scrollTop === top) {
+        const pos = batch.hits.findIndex(h => targetPage === undefined || h.page === targetPage);
+        if (pos >= 0) {
+          jumpHit(start + pos);
+          if (targetPage !== undefined) {
+            for (const hit of batch.hits.slice(pos + 1)) if (hit.page === targetPage) flash(hit.page, hit.rect);
+          }
+          return;
+        }
+      }
+      drawHits();
+    }
+    try {
+      const accept = typeof ReadableStream === "function" && typeof TextDecoder === "function"
+        ? "application/x-ndjson" : "application/json";
+      const response = await fetch(`/api/reader/${pid}/search?q=${encodeURIComponent(q)}`,
+        {signal:request.signal, headers:{"X-PaperMap-Revision":info.revision, Accept:accept}});
+      if (request.signal.aborted) return;
+      changed = response.status === 409;
+      if (!response.ok) throw Error();
+      if (response.headers?.get("content-type")?.includes("application/x-ndjson")) {
+        const stream = response.body.getReader(), decoder = new TextDecoder();
+        let pending = "";
+        try {
+          while (!request.signal.aborted) {
+            const {done, value} = await stream.read();
+            if (done) break;
+            const lines = (pending + decoder.decode(value, {stream:true})).split("\n");
+            pending = lines.pop();
+            for (const line of lines) if (line) receive(JSON.parse(line));
+          }
+          if (!complete || pending) throw Error();
+        } finally {
+          if (!complete) stream.cancel().catch(() => {});
+          stream.releaseLock();
+        }
+      } else {
+        receive({hits:await response.json(), done:true});
+      }
     } catch {
-      if (!request.signal.aborted) results.textContent = t("资料加载失败");
+      if (!request.signal.aborted) {
+        clearSearch();
+        results.textContent = changed ? t("PDF 版本已更换，请重新打开论文并选取原文。") : t("资料加载失败");
+      }
     } finally {
       if (searchRequest === request) searchRequest = null;
     }
   }
   searchInput.addEventListener("input", clearSearch);
+  searchInput.addEventListener("focus", () => prepareSearch(0));
   searchInput.addEventListener("keydown", e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault(); searchInput.value = ""; clearSearch(); return;
+    }
     const q = searchInput.value.trim();
-    if (e.key === "Enter" && !e.isComposing && q.length >= 2) search(q);
+    if (e.key !== "Enter" || !searchable(q)) return;
+    e.preventDefault();
+    if (q === phrase && (searchRequest || hits.length)) stepHit(e.shiftKey ? -1 : 1);
+    else search(q);
   });
+  document.addEventListener("keydown", e => {
+    if (!hits.length || e.isComposing || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "g") return;
+    e.preventDefault(); showSide("search"); stepHit(e.shiftKey ? -1 : 1);
+  });
+  previousHit?.addEventListener("click", () => stepHit(-1));
+  nextHit?.addEventListener("click", () => stepHit(1));
+  backHits?.addEventListener("click", () => { firstRow -= pageSize; drawHits(); });
+  moreHits?.addEventListener("click", () => { firstRow += pageSize; drawHits(); });
   results.addEventListener("click", e => {
-    const a = e.target.closest(".hit"); if (!a) return; e.preventDefault();
-    const h = hits[+a.dataset.k];
-    if (h) goto(h.page, h.rect);  // the viewport observer loads the page independently
+    const a = e.target.closest(".hit"); if (!a) return;
+    e.preventDefault(); jumpHit(+a.dataset.k);
   });
+  window.addEventListener("pagehide", () => { clearTimeout(warmTimer); if (searchRequest) clearSearch(); });
+  function indexMark(mark) {
+    annotations.set(mark.id, mark);
+    if (!marksByPage.has(mark.page)) marksByPage.set(mark.page, new Map());
+    marksByPage.get(mark.page).set(mark.id, mark);
+  }
+  const annList = document.getElementById("ann_list"), annRows = new Map();
+  let nextMark = null;
+  const moreMarks = new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) appendMarks();
+  }, {root:annList.parentElement, rootMargin:"400px 0px"});
+  function annRow(a) {
+    const row = document.createElement("a");
+    row.href = "#"; row.className = "ann-item"; row.dataset.id = a.id;
+    row.innerHTML = `<span class="ann-dot" style="background:${COLORS[a.color]}"></span><b>p.${a.page + 1}</b> ${esc((a.text || "").slice(0, 140))}${a.note ? `<span class="ann-note">${esc(a.note)}</span>` : ""}`;
+    annRows.set(a.id, row);
+    return row;
+  }
+  function appendMarks() {
+    moreMarks.disconnect();
+    const rows = document.createDocumentFragment();
+    for (let n = 0; nextMark && n < 80; n++) {
+      const item = nextMark.next();
+      if (item.done) { nextMark = null; break; }
+      rows.append(annRow(item.value));
+    }
+    annList.append(rows);
+    if (nextMark && annList.lastElementChild) moreMarks.observe(annList.lastElementChild);
+  }
   function renderAnnList() {
-    document.getElementById("ann_count").textContent = anns.length || "";
-    const box = document.getElementById("ann_list");
-    box.innerHTML = anns.length ? anns.map(a =>
-      `<a href="#" class="ann-item" data-id="${a.id}"><span class="ann-dot" style="background:${COLORS[a.color]}"></span><b>p.${a.page + 1}</b> ${esc((a.text || "").slice(0, 140))}${a.note ? `<span class="ann-note">${esc(a.note)}</span>` : ""}</a>`).join("")
+    document.getElementById("ann_count").textContent = annotations.size || "";
+    annRows.clear();
+    annList.innerHTML = annotations.size ? ""
       : `<p class="muted small pad">${t("还没有标注。选中文字后点颜色即可高亮。")}</p>`;
+    nextMark = annotations.values();
+    appendMarks();
+  }
+  function updateMark(mark) {
+    drawHighlights(mark.page);
+    const row = annRows.get(mark.id);
+    if (row) {
+      const last = nextMark && row === annList.lastElementChild;
+      row.replaceWith(annRow(mark));
+      if (last) { moreMarks.disconnect(); moreMarks.observe(annList.lastElementChild); }
+    }
+  }
+  function removeMark(mark) {
+    annotations.delete(mark.id);
+    const group = marksByPage.get(mark.page);
+    group.delete(mark.id);
+    if (!group.size) marksByPage.delete(mark.page);
+    const row = annRows.get(mark.id), last = row === annList.lastElementChild;
+    row?.remove(); annRows.delete(mark.id);
+    if (!annotations.size) renderAnnList();
+    else {
+      document.getElementById("ann_count").textContent = annotations.size;
+      if (last && nextMark) appendMarks();
+    }
+    drawHighlights(mark.page);
   }
   document.getElementById("ann_list").addEventListener("click", e => {
     const a = e.target.closest(".ann-item"); if (!a) return; e.preventDefault();
-    const ann = anns.find(x => x.id == a.dataset.id);
+    const ann = annotations.get(+a.dataset.id);
     if (ann) goto(ann.page, ann.rects[0]);
   });
 
@@ -549,12 +878,15 @@
     if (!selection || saving.has(selection)) return;
     const {page, rects, text} = selection;
     saving.add(selection);
-    const j = await post(`/api/reader/${pid}/annotations`, { page, rects, text, color, note });
+    const j = await post(`/api/reader/${pid}/annotations`, { page, rects, text, color, note, revision:info.revision });
     saving.delete(selection);
     if (!j.ok) { toast(j.message || t("保存失败")); return; }
-    anns.push({ id: j.id, page, rects: rects.map(r => r.map(v => Math.round(v * 100) / 100)), text, color, note });
-    if (pageEls[page].dataset.loaded) drawHighlights(page);
-    renderAnnList();
+    const mark = j.mark || {id:j.id, page, rects, text, color, note};
+    indexMark(mark);
+    drawHighlights(page);
+    document.getElementById("ann_count").textContent = annotations.size;
+    if (annotations.size === 1) renderAnnList();
+    else if (!nextMark) annList.append(annRow(mark));
     if (selInfo === selection) { window.getSelection().removeAllRanges(); hideToolbar(); }
   }
   bar.addEventListener("mousedown", e => e.preventDefault());  // keep the selection
@@ -566,7 +898,7 @@
       hideToolbar();
       window.pmEvidence.capture({
         paper: pid, revision: info.revision, page: selection.page, rects: selection.rects,
-        quote: selection.quote, source: pageEls[selection.page].dataset.source || "native",
+        quote: selection.quote, source: pageEls[selection.page]?.dataset.source || "native",
       });
       return;
     }
@@ -633,20 +965,20 @@
     const page = e.target.closest(".page"); if (!page) return;
     const i = +page.dataset.page, s = ps(i), box = page.getBoundingClientRect();
     const x = (e.clientX - box.left) / s, y = (e.clientY - box.top) / s;
-    const a = anns.find(an => an.page === i && an.rects.some(r => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]));
+    const a = Array.from(marksByPage.get(i)?.values() || []).find(an => an.rects.some(r => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]));
     if (!a) return;
-    const recolor = c => async () => { if ((await post(`/api/annotations/${a.id}/update`, { color: c })).ok) { a.color = c; drawHighlights(i); renderAnnList(); } };
+    const recolor = c => async () => { if ((await post(`/api/annotations/${a.id}/update`, { color: c })).ok) { a.color = c; updateMark(a); } };
     window.pmMenu(e.clientX, e.clientY, [
       { label: (a.note ? t("批注：") + a.note : a.text || "").slice(0, 60) },
       { text: a.note ? t("编辑批注…") : t("添加批注…"), run: async () => {
         const n = await window.pmDialog(t("批注："), { input: true, value: a.note || "", okText: t("保存") });
-        if (n !== null && (await post(`/api/annotations/${a.id}/update`, { note: n })).ok) { a.note = n; drawHighlights(i); renderAnnList(); }
+        if (n !== null && (await post(`/api/annotations/${a.id}/update`, { note: n })).ok) { a.note = n; updateMark(a); }
       } },
       { text: t("改成黄色"), run: recolor("yellow") }, { text: t("改成绿色"), run: recolor("green") },
       { text: t("改成蓝色"), run: recolor("blue") }, { text: t("改成粉色"), run: recolor("pink") },
       "-",
       { text: t("删除标注"), danger: true, run: async () => {
-        if ((await post(`/api/annotations/${a.id}/delete`, {})).ok) { anns = anns.filter(x => x !== a); drawHighlights(i); renderAnnList(); }
+        if ((await post(`/api/annotations/${a.id}/delete`, {})).ok) { removeMark(a); }
       } },
     ]);
   });
@@ -691,5 +1023,8 @@
     input.click();
   }
 
-  init();
+  if (studyFrame) init().catch(() => {
+    studyFrame.dispatchEvent(new CustomEvent("pm-study-error", {detail:pid}));
+  });
+  else init();
 })();

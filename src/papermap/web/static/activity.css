@@ -1,0 +1,84 @@
+/* A peer of the movable AI control. Keep the two buttons independent. */
+body.app #activity_fab {
+  position:fixed; z-index:40; bottom:18px; right:18px; margin:0; display:inline-flex; align-items:center;
+  justify-content:center; min-width:44px; height:44px; gap:6px; padding:0 10px; font-size:13px;
+  border-radius:999px; background:var(--card); color:var(--fg); border:1px solid var(--line-strong);
+  box-shadow:var(--shadow); -webkit-user-select:none; user-select:none;
+}
+body.app #activity_fab:hover,body.app #activity_fab[aria-expanded=true] { border-color:var(--accent); color:var(--accent); }
+#activity_count { min-width:20px; padding:0 5px; background:var(--button); color:white;
+  font-size:12px; line-height:20px; font-weight:650; border-radius:999px; font-variant-numeric:tabular-nums; }
+body.app #activity_fab[data-stale]::after { content:""; position:absolute; width:8px; height:8px; top:2px; right:2px;
+  border-radius:50%; background:var(--warn); border:2px solid var(--card); }
+body.app #activity_panel {
+  position:fixed; z-index:62; right:18px; bottom:72px; display:flex; flex-direction:column; gap:12px;
+  box-sizing:border-box; width:min(390px,calc(100vw - 32px)); max-height:min(570px,calc(100vh - 100px));
+  padding:15px 16px 12px; border-radius:21px; color:var(--fg); background:var(--popover);
+  border:1px solid var(--line-strong); box-shadow:var(--popover-shadow); font-size:13px; overflow:auto;
+}
+@media (prefers-contrast:no-preference) and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  html:not([data-reduce-glass]) body.app #activity_fab {
+    background:var(--desk-skin),var(--desk-control); border-color:var(--desk-line);
+    box-shadow:var(--desk-edge); -webkit-backdrop-filter:var(--popup-filter); backdrop-filter:var(--popup-filter);
+  }
+  html:not([data-reduce-glass]) body.app #activity_fab:hover,html:not([data-reduce-glass]) body.app #activity_fab[aria-expanded=true] {
+    border-color:var(--accent);
+  }
+  html:not([data-reduce-glass]) body.app #activity_panel {
+    background:var(--popup-sheen,none),var(--popup-fill,var(--popover));
+    -webkit-backdrop-filter:var(--popup-filter); backdrop-filter:var(--popup-filter);
+  }
+}
+.activity-panel :is(header,footer,.activity-line,.activity-notice) { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+.activity-panel footer { border-top:1px solid var(--line); padding-top:10px; line-height:1.45; }
+.activity-panel footer a { flex:none; }
+.activity-panel header h2 { margin:0; font-size:17px; }
+.activity-panel header .icon-btn { width:27px; height:27px; padding:0; line-height:24px; font-size:18px; margin:0; }
+.activity-panel .activity-views { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px;
+  background:color-mix(in srgb,var(--fg) 7%,transparent); border-radius:14px; padding:3px; }
+body.app .activity-views button { margin:0; padding:5px 6px; font-size:12.5px; color:var(--muted);
+  box-shadow:none; border-color:transparent; background:transparent; font-weight:550; }
+body.app .activity-views button[aria-pressed=true] { color:var(--fg); background:var(--card);
+  border-color:var(--line); box-shadow:0 1px 4px rgba(0,0,0,.08); }
+.activity-notice { color:var(--warn); }
+.activity-notice button { margin:0; }
+.activity-body { overflow:auto; overscroll-behavior:contain; min-height:0; scrollbar-width:thin; }
+.activity-body > p { text-align:center; margin:21px 8px; }
+.activity-body > a { display:block; padding:12px 8px; color:var(--fg); overflow-wrap:anywhere; border-radius:11px; }
+.activity-body > a+a { border-top:1px solid var(--line); }
+.activity-body > a:hover { background:var(--accent-soft); text-decoration:none; }
+.activity-body > a:focus-visible { outline-offset:-2px; }
+.activity-item { --activity-tone:var(--muted); }
+.activity-item[data-state=running] { --activity-tone:var(--accent); }
+.activity-item[data-state=done] { --activity-tone:var(--ok); }
+.activity-item[data-state=error],.activity-item[data-state=needs_review] { --activity-tone:var(--warn); }
+.activity-line b { display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:600; }
+.activity-line b::before { content:""; border-radius:100%; width:7px; height:7px; flex:none; background:var(--activity-tone); }
+.activity-line > span { font-size:12px; color:var(--activity-tone); font-weight:550; flex-shrink:0; max-width:42%; }
+.activity-item p,.activity-item small { margin:4px 0 0 15px; line-height:1.45; }
+.activity-item p { font-size:12.5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.activity-item small { display:block; color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
+.activity-item progress { display:block; width:calc(100% - 15px); height:6px; margin:7px 0 0 15px;
+  accent-color:var(--accent); appearance:none; border:0; border-radius:6px; background:var(--line); }
+.activity-item progress::-webkit-progress-bar { background:var(--line); border-radius:6px; }
+.activity-item progress::-webkit-progress-value { background:var(--accent); border-radius:6px; }
+.activity-item progress::-moz-progress-bar { background:var(--accent); border-radius:6px; }
+.app:has(#activity_fab:not([hidden])) .import-panel:not(.docked) { bottom:74px; }
+.app:has(#activity_panel:not([hidden])) .import-panel:not(.docked) { visibility:hidden; }
+/* Leave the last row reachable above both floating buttons. Split views scroll
+   their own panes; do not shrink the entire reader, study canvas or chat. */
+body.app:has(> #activity_fab:not([hidden])) > .content:not(.split-content,.reader-content,.qa-content,.mr-content,.study-content,.wb-content,.settings-content),
+body.app:has(> #activity_fab:not([hidden])) :is(.settings-shell,.qa-main,.qa-history,.mr-home .mr-start,.mr-squad .squad-run,
+                                             .wb-right,.side-scroll .tab-body,.awaiting-pdf) {
+  padding-block-end:72px;
+  scroll-padding-block-end:72px;
+}
+body:is(.wb-standalone,.mr-standalone) :is(#activity_fab,#activity_panel) { display:none !important; }
+@media (max-width:520px) {
+  body.app #activity_panel { right:10px; width:calc(100vw - 20px); padding:12px; }
+  .activity-panel footer { flex-wrap:wrap; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #activity_panel:not([hidden]) { animation:activity-in .14s ease-out; }
+  @keyframes activity-in { from { opacity:0; transform:translateY(4px); } }
+}

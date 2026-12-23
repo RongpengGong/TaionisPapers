@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import search
-from .registry import Registry
+from .registry import Registry, now_iso
 
 RESTORE_FILE = "_papermap_restore.json"
 
@@ -51,12 +51,15 @@ def delete_paper(pipeline, paper_id: int) -> dict:
         "paper_id": paper_id, "title": row["title"], "kb_path": row["kb_path"], "moved": moved,
         "status": row["status"], "fields": fields, "collections": colls, "deleted_at": stamp,
     }, ensure_ascii=False, indent=1), "utf-8")
-    reg.execute("DELETE FROM paper_fields WHERE paper_id=?", (paper_id,))
-    reg.execute("DELETE FROM paper_collections WHERE paper_id=?", (paper_id,))
-    reg.execute("UPDATE jobs SET status='error', message='paper deleted' WHERE paper_id=? AND status='queued'", (paper_id,))
-    search.drop_paper(reg, paper_id)
-    reg.update_paper(paper_id, status="ignored", status_detail="Deleted by user",
-                     deleted_status=row["status"], trash_path=str(dest.relative_to(config.data_dir)))
+    search.ensure_schema(reg)
+    with reg.transaction() as db:
+        db.execute("DELETE FROM paper_fields WHERE paper_id=?", (paper_id,))
+        db.execute("DELETE FROM paper_collections WHERE paper_id=?", (paper_id,))
+        db.execute("UPDATE jobs SET status='error', message='paper deleted' WHERE paper_id=? AND status='queued'", (paper_id,))
+        search.drop_in_transaction(db, paper_id)
+        db.execute("UPDATE papers SET status='ignored',status_detail='Deleted by user',deleted_status=?,"
+                   "trash_path=?,updated_at=? WHERE id=?",
+                   (row["status"], str(dest.relative_to(config.data_dir)), now_iso(), paper_id))
     reg.log("info", f"Deleted paper (moved to {dest})", paper_id)
     _refresh(pipeline, {f["slug"] for f in fields})
     pipeline.kb_commit(f"Delete paper {row['title'] or paper_id}")

@@ -16,7 +16,7 @@ from starlette.responses import FileResponse
 from uuid import uuid4
 from . import meeting_materials
 from .. import meeting_sync
-from .. import chat
+from .. import chat, excluded_models
 from ..registry import now_iso
 from ..squad import models, teams
 
@@ -111,7 +111,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         ] + teams.agents(db)
         for row in rows:
             candidates = (
-                row["models"]
+                excluded_models.candidates(config, row["models"])
                 or (settings["roles"].get(row["base"]) or {}).get("candidates")
                 or []
             )
@@ -125,7 +125,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         row = db.one("SELECT * FROM meetings WHERE id=?", (rid,))
         if not row or row["deleted"]:
             raise HTTPException(404, "找不到会议。")
-        return {**dict(row), "members": json.loads(row["members"]), "material_refs": json.loads(row["material_refs"])}
+        return cast.reseat({**dict(row), "members": json.loads(row["members"]), "material_refs": json.loads(row["material_refs"])})
 
     def turns(rid):
         return [
@@ -177,6 +177,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
 
     from ..meeting_chair import Chair, CITATIONS
     chair = Chair(config, db, pipeline, library, roster, room_data, turns, append, lock)
+    app.state.active_meetings = lambda: tuple(chair.running.copy())
     chair.authorized = lambda: bool(share_status().get("processing") and share_status().get("web"))
 
     from ..meeting_work import MeetingWork
@@ -206,9 +207,10 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         roster, failed = raw.get("roster"), raw.get("failed")
         if roster:
             looks = faces({"members": roster["members"]})
+            people = cast.allowed(roster["members"]) if roster["status"] == "pending" else roster["members"]
             roster = {**{k: roster[k] for k in ("status", "opening")}, "members": [
                 {"key": m["key"], "name": m["name"], "why": m.get("why", ""), "task": m.get("task", ""), "model": m["model"],
-                 "effort": m.get("effort", ""), "face": looks[m["name"]]} for m in roster["members"]]}
+                 "effort": m.get("effort", ""), "face": looks[m["name"]]} for m in people]}
         if failed:
             failed = {k: failed.get(k) for k in ("key", "detail", "done")}
         return {"roster": roster, "failed": failed}
@@ -253,6 +255,15 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
         return found
 
     app.state.meeting_chats = lambda: chats(squads=True)
+
+    @app.get("/api/meetings/trash")
+    def meeting_trash(request: Request):
+        """Deleted meetings and squad runs that can come back (a child meeting returns with its parent)."""
+        if request.state.remote:
+            raise HTTPException(403)
+        rows = db.query("SELECT id,title FROM meetings WHERE deleted!='' AND NOT EXISTS (SELECT 1 FROM meetings p WHERE "
+                        "p.id=meetings.parent_id AND p.deleted=meetings.deleted) ORDER BY id DESC LIMIT 60")
+        return {"rows": [{**dict(r), "squad": False} for r in rows] + app.state.squad_trash()}
 
     @app.get("/api/meetings/{rid}/children")
     def child_count(request: Request, rid: int):
@@ -867,7 +878,7 @@ def mount_meetings(app, config, db, pipeline, render, json_body, tr, share_statu
             q = meeting_sync.field(body, "query", 200)
             group = meeting_sync.field(body, "group", 40)
             offset = body.get("offset", 0)
-            if type(offset) != int or not 0 <= offset < 2**31:
+            if type(offset) is not int or not 0 <= offset < 2**31:
                 raise HTTPException(400, "资料页码无效。")
             return meeting_materials.search(config, db, kind, q, group, offset)
         if op == "sources":

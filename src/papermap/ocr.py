@@ -42,23 +42,24 @@ def available() -> bool:
         return False
 
 
-def cache_for(pdf: Path | str, data_dir: Path) -> Path:
+def cache_for(pdf: Path | str, data_dir: Path, *, revision: str | None = None) -> Path:
     from .evidence import document_revision
-    return data_dir / "cache" / "ocr" / CACHE_VERSION / document_revision(Path(pdf))
+    return data_dir / "cache" / "ocr" / CACHE_VERSION / (revision or document_revision(Path(pdf)))
 
 
-def scan_like(page: pymupdf.Page) -> bool:
+def scan_like(page: pymupdf.Page, words=None) -> bool:
     """Ignore native documents, blanks and isolated logos; allow page numbers."""
     bounds = page.rect
     body = pymupdf.Rect(0, bounds.height * .09, bounds.width, bounds.height * .91)
     chars = 0
-    for word in page.get_text("words"):
-        rect = pymupdf.Rect(word[:4]) * page.rotation_matrix
+    rotation = page.rotation_matrix
+    for word in words if words is not None else page.get_text("words"):
+        rect = pymupdf.Rect(word[:4]) * rotation
         if rect.intersects(body):
             chars += len(word[4].strip())
             if chars >= 48:
                 return False
-    image_area = sum((pymupdf.Rect(image["bbox"]) * page.rotation_matrix & bounds).get_area()
+    image_area = sum((pymupdf.Rect(image["bbox"]) * rotation & bounds).get_area()
                      for image in page.get_image_info())
     return bool(bounds.get_area() and image_area >= bounds.get_area() * .45)
 
@@ -148,13 +149,14 @@ def _vision(png: bytes, width: float, height: float) -> list:
         return words
 
 
-def page_words(page: pymupdf.Page, cache: Path, *, automatic: bool = True, force: bool = False) -> list | None:
+def page_words(page: pymupdf.Page, cache: Path, *, automatic: bool = True, force: bool = False,
+               native=None) -> list | None:
     """Return cached or newly recognized words; None means use the native text."""
     path = cache / f"{page.number}.json"
     cached = cached_words(path)
     if cached or (cached == [] and not force):
         return cached
-    if not (force or (automatic and available() and scan_like(page))):
+    if not (force or (automatic and available() and scan_like(page, native))):
         return None
     if not available():
         raise OCRError("本机文字识别需要 macOS 的 Vision 服务。")

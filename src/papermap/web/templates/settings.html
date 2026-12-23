@@ -172,6 +172,7 @@
     <button type="button" class="secondary" id="test_conn">{{ _("测试连接") }}</button>
     <span id="test_result" class="muted" role="status"></span>
   </div>
+  {% if settings_section == 'models' %}{% include "_excluded_models.html" %}{% endif %}
 </section>
 
 <section class="settings-panel" data-settings-panel="processing" aria-label="{{ _("论文处理") }}" {% if settings_section != 'processing' %}hidden{% endif %}>
@@ -257,7 +258,11 @@
 
 <section class="settings-panel" data-settings-panel="backup" aria-label="{{ _("备份与恢复") }}" {% if settings_section != 'backup' %}hidden{% endif %}>
   <input type="hidden" name="backup_form" value="1">
-  <p class="muted small">{{ _("备份只包含") }}<strong>{{ _("数据库和设置") }}</strong>{{ _("：阅读状态、星标、分组、批注、证据摘录、研究问题、提问记录、分类结果，以及 config.yaml 和你改过的分类表。卡片、笔记和 PDF 副本在知识库文件夹（") }}<code>{{ kb_dir }}</code>{{ _("）里，") }}<strong>{{ _("不在备份里") }}</strong>{{ _("；要整库迁移或备份它们，请用「知识库位置」或直接拷贝整个文件夹。ChatGPT 等订阅的登录凭据不备份，恢复后需要重新登录。") }}</p>
+  <div class="notice"><a class="ghost-btn" href="/backup/portable">{{ _("完整备份与迁移") }} ↗</a>
+    <p class="small">{{ _("连同 PDF、笔记和科研记忆一起加密备份，检查文献库，或从另一台电脑恢复独立副本。") }}</p>
+  </div>
+  <h3>{{ _("日常快照") }}</h3>
+  <p class="muted small">{{ _("这里的快照包含数据库、设置和分类表。PDF、卡片和笔记保存在知识库目录，需要完整备份才能一起恢复。") }} <code>{{ kb_dir }}</code></p>
   <p><label class="inline"><input type="checkbox" name="backup_enabled" value="1" {{ 'checked' if backup_cfg.enabled }}> {{ _("每天自动备份（Taionis Papers 开着时检查；关机几天后再打开会马上补一份）") }}</label></p>
   <div class="row">
     <label class="grow">{{ _("保留最近几份自动备份") }}<input type="number" min="1" max="365" name="backup_keep" value="{{ backup_cfg.keep }}"></label>

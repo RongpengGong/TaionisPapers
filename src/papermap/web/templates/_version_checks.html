@@ -2,7 +2,7 @@
 {% macro vcheck(c, show_paper=false) %}
 {% set st = {'same': _('原文相同'), 'moved': _('原文相同，页码变了'), 'changed': _('措辞改了'), 'missing': _('新版本里没找到'), 'visual_review': _('请在新版本核对图表')} %}
 {% set what = {'evidence': _('证据摘录'), 'annotation': _('标注'), 'abstract': _('摘要')} %}
-<article class="vcheck {{ c.status }} {{ 'done' if c.decided }}" data-soft="vcheck-{{ c.id }}" data-vcheck-item="{{ c.id }}">
+<article id="vcheck-{{ c.id }}" class="vcheck {{ c.status }} {{ 'done' if c.decided }}" data-soft="vcheck-{{ c.id }}" data-vcheck-item="{{ c.id }}">
   <div class="vcheck-head">
     <span class="vcheck-tag">{{ what.get(c.item, c.item) }}</span>
     <b class="vcheck-status">{{ st.get(c.status, c.status) }}</b>

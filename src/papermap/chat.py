@@ -12,11 +12,12 @@ import json
 import re
 import threading
 from datetime import date, datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pymupdf
 
-from . import figures, ocr
+from . import excluded_models, figures, ocr, pdf_tasks
 from .figspec import GUIDE as FIGURE_GUIDE
 from .config import PRESETS, PROVIDERS, SIGN_IN_PROVIDERS, Config
 from .evidence import document_revision
@@ -100,6 +101,11 @@ def _efforts(config: Config, pid: str, model: str) -> list[str]:
 
 
 def model_choices(config: Config, probe_all: bool = False, offline: bool = False) -> list[dict]:
+    """What the researcher can pick from: every model set up, without those on the "never use" list."""
+    return excluded_models.keep(config, all_models(config, probe_all, offline))
+
+
+def all_models(config: Config, probe_all: bool = False, offline: bool = False) -> list[dict]:
     """Models the user has already set up (key or sign-in present). ``main`` = the main model.
     Signed-in providers also list their reasoning-effort levels. ``probe_all`` also asks sign-in
     providers that were never chosen in PaperMap (the squad model roster wants every subscription)."""
@@ -172,6 +178,8 @@ def resolve(config: Config, key: str, effort: str = "", choices: list[dict] | No
     """Connection settings for one of :func:`model_choices` (anything else is refused).
     ``effort`` must be one of that model's levels; empty keeps the configured default.
     ``choices`` lets a caller reuse a list it already has (probing sign-in providers is slow)."""
+    if excluded_models.banned(config, key):
+        key = effort = ""  # chosen before it was excluded: the main model answers instead
     if choices is not None:
         choices = {c["key"]: c for c in choices}
     else:
@@ -352,12 +360,23 @@ def paper_text(pdf: Path, data_dir: Path, limit: int = MAX_PAPER_CHARS) -> str:
         key = (str(pdf), document_revision(pdf), limit)
     except OSError:
         return ""
-    if key in _TEXT_CACHE:
-        return _TEXT_CACHE[key]
+    with pdf_tasks.key_lock(("chat", key)):
+        if key in _TEXT_CACHE:
+            return _TEXT_CACHE[key]
+        cache = ocr.cache_for(pdf, data_dir, revision=key[1])
+        text = pdf_tasks.run(_read_text, pdf, cache, limit)
+        if document_revision(pdf) != key[1]:
+            return ""
+        if len(_TEXT_CACHE) >= 8:
+            _TEXT_CACHE.pop(next(iter(_TEXT_CACHE)), None)
+        _TEXT_CACHE[key] = text
+        return text
+
+
+def _read_text(pdf: Path, cache: Path, limit: int) -> str:
     parts, total = [], 0
     with pymupdf.open(pdf) as doc:
         auto = ocr.scanned_document(doc)
-        cache = ocr.cache_for(pdf, data_dir)
         for i in range(min(doc.page_count, 80)):
             t = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", ocr.page_text(doc[i], cache, auto)).strip()
             if not t:
@@ -368,11 +387,7 @@ def paper_text(pdf: Path, data_dir: Path, limit: int = MAX_PAPER_CHARS) -> str:
                 break
             parts.append(chunk)
             total += len(chunk)
-    text = "".join(parts).strip()
-    if len(_TEXT_CACHE) > 8:
-        _TEXT_CACHE.clear()
-    _TEXT_CACHE[key] = text
-    return text
+    return "".join(parts).strip()
 
 
 def _language(config: Config) -> str:
@@ -638,8 +653,49 @@ def unfinished(text: str) -> tuple[str, bool]:
     return text, False
 
 
+_CITATION = re.compile(r"\[p\.\s?(\d{1,4})(?:\s?[-–]\s?(\d{1,4}))?\]")
+
+
+class _PageLinks(HTMLParser):
+    """Edit only prose in the cleaned answer, leaving tags and entities byte-for-byte intact."""
+
+    _literal = {"a", "pre", "code", "svg", "math", "script", "style", "textarea"}
+
+    def __init__(self, source: str):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.lines = [0, *(m.end() for m in re.finditer("\n", source))]
+        self.depth = 0
+        self.start = 0
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._literal:
+            self.depth += 1
+
+    def handle_endtag(self, tag):
+        if tag in self._literal and self.depth:
+            self.depth -= 1
+
+    def handle_data(self, data):
+        if self.depth or "[p." not in data:
+            return
+        line, column = self.getpos()
+        offset = self.lines[line - 1] + column
+        for match in _CITATION.finditer(data):
+            first, last = match.groups()
+            label = f"p.{first}–{last}" if last else f"p.{first}"
+            self.parts.append(self.source[self.start:offset + match.start()])
+            self.parts.append(f'<a href="#" class="chat-page" data-page="{first}">{label}</a>')
+            self.start = offset + match.end()
+
+
 def page_links(html: str) -> str:
-    """Turn [p.5] / [p.5-6] citations in rendered answers into page jumps."""
-    return re.sub(r"\[p\.\s?(\d{1,4})(?:\s?[-–]\s?(\d{1,4}))?\]",
-                  lambda m: f'<a href="#" class="chat-page" data-page="{m.group(1)}">p.{m.group(1)}'
-                            + (f"–{m.group(2)}" if m.group(2) else "") + "</a>", html)
+    """Link citations in answer text and captions, never in the figure JSON or SVG."""
+    if "[p." not in html:
+        return html
+    parser = _PageLinks(html)
+    parser.feed(html)
+    parser.close()
+    parser.parts.append(html[parser.start:])
+    return "".join(parser.parts)

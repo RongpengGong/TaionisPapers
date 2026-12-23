@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 
 PROMPT_VERSION = "screen_v2"
 BATCH = 30
+SHORTLIST_SIZE = 5
+SHORTLIST_MIN = 6
 ACTIVE = ("new", "later")  # candidates waiting for a decision
 TOKENS_PER_CALL = (12000, 1600)  # first estimate, before there are calls to average
 
@@ -58,6 +60,8 @@ CREATE TABLE IF NOT EXISTS track_lens_scores (
 );
 CREATE INDEX IF NOT EXISTS track_lens_scores_signature ON track_lens_scores(lens_id, sig);
 CREATE INDEX IF NOT EXISTS track_lens_scores_cand ON track_lens_scores(candidate_id);
+CREATE INDEX IF NOT EXISTS track_lens_top ON track_lens_scores(lens_id, sig, score DESC, candidate_id)
+    WHERE score BETWEEN 6 AND 10 AND trim(reason)<>'';
 """
 
 
@@ -90,7 +94,7 @@ def save_settings(config, body: dict) -> dict:
 
 
 # ------------------------------------------------------------------ lenses
-def lenses(registry: Registry, config=None) -> list[dict]:
+def lenses(registry: Registry, config=None, *, with_pending=True) -> list[dict]:
     ensure_schema(registry)
     from . import projects
 
@@ -105,6 +109,9 @@ def lenses(registry: Registry, config=None) -> list[dict]:
         else:
             d["source"], d["broken"] = "", False
         d["sig"] = signature(registry, d, config)
+        if not with_pending:
+            out.append(d)
+            continue
         d["pending"] = registry.one(
             f"SELECT (SELECT count(*) FROM track_candidates WHERE status IN ({active})) - "
             f"(SELECT count(*) FROM track_lens_scores s JOIN track_candidates c ON c.id=s.candidate_id "
@@ -385,12 +392,21 @@ def start(pipeline, lens_id: int, n: int, *, statuses=ACTIVE, newest=False, disc
         st = _runs[lens_id] = {"running": True, "done": 0, "total": len(ids), "error": "", "stop": False}
 
     def work() -> None:
+        task = pipeline.registry.activity.start("screen", f"/tracking?lens={lens_id}")
+
+        def update(k):
+            st["done"] = k
+            task.progress(k, len(ids))
+
         try:
-            score(pipeline, lens_id, ids, should_stop=lambda: st["stop"] or not settings(pipeline.config)["enabled"], progress=lambda k: st.update(done=k))
+            update(0)
+            score(pipeline, lens_id, ids, should_stop=lambda: st["stop"] or not settings(pipeline.config)["enabled"],
+                  progress=update)
         except Exception as exc:  # noqa: BLE001 - shown on the page
             st["error"] = str(exc)[:300]
             pipeline.registry.log("warning", f"AI screening stopped: {exc}")
         finally:
+            task.finish("error" if st["error"] else "stopped" if st["done"] < st["total"] else "done")
             with _runs_lock:
                 st["running"] = False
                 _runs_lock.notify_all()
@@ -505,6 +521,62 @@ def low_scores(registry, config, lens_id, threshold, preview=None):
         registry.conn.execute("UPDATE track_candidates SET status='dismissed', decided_at=? WHERE id IN ("
                               + query + ")", (now_iso(), *params))
     return {"count": len(ids)}
+
+
+def shortlist(registry: Registry, views: list[dict], *, minimum=SHORTLIST_MIN, origin="", offset=0,
+              include_read=False) -> tuple[list[dict], bool]:
+    """One small page of existing, current judgments. Never start a scoring run.
+
+    A paper in multiple views gets one position and the reason from its winning
+    view. Keep the sort narrow and hydrate only the five visible records.
+    """
+    from . import signals, tracking
+
+    active = {v["id"]: v for v in views if not v["broken"]}
+    if not active:
+        return [], False
+    tracking.sync_library(registry)
+    seen = signals.read_candidates(registry)
+    filters = tracking._origin_filter(origin) or "1"  # noqa: SLF001
+    signatures = {k: v["sig"] for k, v in active.items()}
+    exclude = "" if include_read or not seen else "AND c.id NOT IN (SELECT value FROM json_each(:seen))"
+    # For the first K distinct papers, only the best K from each lens
+    # can matter: within a lens, candidate ids are unique. CROSS JOIN keeps
+    # lenses outside the indexed lookup. Match the partial index predicate
+    # even when the user requests a higher cutoff. Break equal ratings by id.
+    cap = min(offset + SHORTLIST_SIZE + 1, 2**63 - 1)
+    ranked = registry.query(f"""
+        WITH views AS (SELECT CAST(key AS INTEGER) AS lid, value AS sig FROM json_each(:views)),
+        pool AS (
+          SELECT s.candidate_id AS cid, s.lens_id AS lid, s.score AS rating, c.score, c.pub_date,
+                 row_number() OVER (PARTITION BY s.candidate_id ORDER BY s.score DESC, s.lens_id) AS choice
+          FROM views v CROSS JOIN track_lens_scores s JOIN track_candidates c ON c.id=s.candidate_id
+          WHERE s.rowid IN (
+              SELECT a.rowid FROM track_lens_scores a JOIN track_candidates c ON c.id=a.candidate_id
+              WHERE a.lens_id=v.lid AND a.sig=v.sig AND a.score BETWEEN 6 AND 10 AND trim(a.reason)<>''
+                  AND a.score>=:minimum AND c.status='new' AND ({filters}) {exclude}
+              ORDER BY a.score DESC,c.pub_date DESC,c.score DESC,c.id DESC LIMIT :cap
+          )
+        ), page AS (
+          SELECT cid,lid,rating,pub_date,score FROM pool WHERE choice=1
+          ORDER BY rating DESC, pub_date DESC, score DESC, cid DESC LIMIT :n OFFSET :offset
+        )
+        SELECT p.cid,p.lid,p.rating,s.reason,s.matched FROM page p
+        JOIN track_lens_scores s ON s.candidate_id=p.cid AND s.lens_id=p.lid
+        ORDER BY p.rating DESC,p.pub_date DESC,p.score DESC,p.cid DESC
+        """, {"views": json.dumps(signatures), "seen": json.dumps(list(seen)) if exclude else "[]",
+              "minimum": max(SHORTLIST_MIN, minimum), "n": SHORTLIST_SIZE + 1, "offset": offset, "cap": cap})
+    chosen = {r["cid"]: r for r in ranked[:SHORTLIST_SIZE]}
+    rows = tracking._candidate_rows(registry, list(chosen))  # noqa: SLF001
+    out = []
+    for c in tracking._candidate_details(registry, rows):  # noqa: SLF001
+        if c["status"] != "new":
+            continue  # another window may have acted since the ranking query
+        row = chosen[c["id"]]
+        ai = dict(score=row["rating"], reason=row["reason"], matched=row["matched"], stale=False)
+        out.append({**c, "ai": ai, "ai_lens": active[row["lid"]]["name"], "token": signals.paper_token(c),
+                    "read": c["id"] in seen})
+    return out, len(ranked) > SHORTLIST_SIZE
 
 
 def scores(registry: Registry, lens: dict, cand_ids: list[int]) -> dict[int, dict]:

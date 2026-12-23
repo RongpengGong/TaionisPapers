@@ -36,13 +36,18 @@ def suggest(registry: Registry, q: str, limit: int = 12) -> list[dict]:
     return out
 
 
+def links_to(text: str, targets: set[str]) -> bool:
+    """Match literal wiki link destinations, never their human-readable labels."""
+    return bool(_targets(text) & targets)
+
+
 def jots_linking(knowledge_dir: Path, targets: set[str]) -> list[dict]:
     """Finished jots that link to any of ``targets`` (e.g. {"fields/x"} or {"questions/3"}), newest first."""
     from . import notecards
 
     out = []
     for j in notecards.list_jots(knowledge_dir):
-        if j["draft"] or not (_targets(j["body"]) & targets):
+        if j["draft"] or not links_to(j["body"], targets):
             continue
         out.append({"id": j["id"], "when": notecards.when(j["created"]), "title": notecards.jot_title(j["body"]),
                     "url": f"/notes#jot-{j['id']}"})

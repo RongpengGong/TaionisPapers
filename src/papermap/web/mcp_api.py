@@ -1,23 +1,22 @@
 """Read-only MCP tools for a running PaperMap library, served over loopback HTTP."""
-from __future__ import annotations
 
 import json
 import sqlite3
 from contextlib import asynccontextmanager, closing, contextmanager
 from functools import partial, wraps
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 from fastapi import HTTPException, Request
-from mcp.server.fastmcp import Context, FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
-from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .. import evidence, notecards, query, search
 from ..registry import Registry
 from .plugin_api import LocalToken, MAX_ID, PAPER_FIELDS, check_local_request
+
+if TYPE_CHECKING:
+    from mcp.server.fastmcp import Context, FastMCP
 
 _tokens = LocalToken("mcp_read_credentials", "pm_read_")
 rotate_token = _tokens.rotate
@@ -34,14 +33,14 @@ Scope = Annotated[str, Field(max_length=200, description="'' whole library; star
 PaperIds = Annotated[list[Identifier], Field(max_length=200)]
 
 
-def _base(ctx: Context) -> str:
+def _base(ctx: "Context") -> str:
     # The transport accepts only a loopback host and peer. Never put the bearer
     # token or other request headers in a link returned to a model.
     return str(ctx.request_context.request.base_url).rstrip("/")
 
 
 class _LibraryReader(sqlite3.Connection):
-    """The two read operations used by search and research question comparisons."""
+    """Read operations used by search and research question comparisons."""
 
     def one(self, sql, params=()):
         return self.execute(sql, params).fetchone()
@@ -49,8 +48,22 @@ class _LibraryReader(sqlite3.Connection):
     def query(self, sql, params=()):
         return self.execute(sql, params).fetchall()
 
+    def query_mapped(self, sql, params, transform):
+        with closing(self.execute(sql, params)) as cursor:
+            return [transform(row) for row in cursor]
 
-def _server(db_path: Path, knowledge_dir: Path | None = None) -> FastMCP:
+    def ranking_reader(self):
+        from ..ranking import Reader
+
+        return Reader(self)
+
+
+def _server(db_path: Path, knowledge_dir: Path | None = None) -> "FastMCP":
+    # The SDK reads the concrete annotations of the registered functions below.
+    from mcp.server.fastmcp import Context, FastMCP
+    from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.types import ToolAnnotations
+
     uri = db_path.resolve().as_uri() + "?mode=ro"
     workers = anyio.CapacityLimiter(4)
 
@@ -86,7 +99,7 @@ def _server(db_path: Path, knowledge_dir: Path | None = None) -> FastMCP:
         """Search indexed PDF pages, cards, notes and translations. Pages are one-based; follow next_offset.
         The first page also lists matching jots: the user's own library-wide notes (ideas, not evidence)."""
         with open_library() as registry:
-            hits = search.search(registry, query, limit=limit + 1, offset=offset, visible_only=True)
+            hits = search.search(registry, query, limit=limit + 1, offset=offset, visible_only=True, include_body=False)
             base = _base(ctx)
             page_hits = hits[:limit]
             paper_ids = sorted({hit["paper_id"] for hit in page_hits})
@@ -247,11 +260,32 @@ def _server(db_path: Path, knowledge_dir: Path | None = None) -> FastMCP:
 
 @asynccontextmanager
 async def lifespan(registry: Registry, knowledge_dir: Path | None = None):
-    """A fresh SDK session manager for each ASGI lifespan."""
-    server = _server(registry.db_path, knowledge_dir)
-    transport = server.streamable_http_app()
-    async with server.session_manager.run():
-        yield transport
+    """Only start the SDK after an authenticated request, once per ASGI lifespan."""
+    transport = None
+    lock = anyio.Lock()
+    stop = anyio.Event()
+
+    async def serve(*, task_status):
+        server = await anyio.to_thread.run_sync(_server, registry.db_path, knowledge_dir)
+        app = server.streamable_http_app()
+        # Enter and leave the SDK's cancellation scopes in the same task.
+        async with server.session_manager.run():
+            task_status.started(app)
+            await stop.wait()
+
+    async def lazy(scope, receive, send):
+        nonlocal transport
+        if transport is None:
+            async with lock:
+                if transport is None:
+                    transport = await group.start(serve)
+        await transport(scope, receive, send)
+
+    async with anyio.create_task_group() as group:
+        try:
+            yield lazy
+        finally:
+            stop.set()
 
 
 class ReadOnlyEndpoint:

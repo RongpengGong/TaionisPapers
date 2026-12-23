@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from ..registry import Registry, now_iso
+from .checks import commands
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wb_projects (
@@ -14,6 +15,10 @@ CREATE TABLE IF NOT EXISTS wb_projects (
     engine TEXT NOT NULL DEFAULT 'dsh',
     auto_approve INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wb_command_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES wb_projects(id),
+    member TEXT NOT NULL, instruction TEXT NOT NULL, UNIQUE(project_id,member,instruction)
 );
 CREATE TABLE IF NOT EXISTS wb_sessions (
     id INTEGER PRIMARY KEY,
@@ -44,6 +49,10 @@ CREATE TABLE IF NOT EXISTS wb_events (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wb_events_session ON wb_events(session_id, rev);
+CREATE INDEX IF NOT EXISTS wb_events_turn ON wb_events(turn_id, kind, id);
+CREATE INDEX IF NOT EXISTS wb_turns_session ON wb_turns(session_id, id);
+CREATE INDEX IF NOT EXISTS wb_turns_ended ON wb_turns(ended_at);
+CREATE INDEX IF NOT EXISTS wb_running_sessions ON wb_sessions(status) WHERE status='running';
 """
 
 
@@ -51,8 +60,19 @@ def ensure_schema(registry: Registry) -> None:
     with registry._lock:  # noqa: SLF001
         registry.conn.executescript(SCHEMA)
         have = {r[1] for r in registry.conn.execute("PRAGMA table_info(wb_projects)")}
+        if "checks" not in have:
+            registry.conn.execute("ALTER TABLE wb_projects ADD COLUMN checks TEXT NOT NULL DEFAULT ''")
         if "choices" not in have:  # the engine's model / reasoning picked for the whole project
             registry.conn.execute("ALTER TABLE wb_projects ADD COLUMN choices TEXT NOT NULL DEFAULT '{}'")
+        if "chat_only" not in have:
+            registry.conn.execute("ALTER TABLE wb_projects ADD COLUMN chat_only INTEGER NOT NULL DEFAULT 0")
+        if "coding" not in have:
+            registry.conn.execute("ALTER TABLE wb_projects ADD COLUMN coding INTEGER NOT NULL DEFAULT 0")
+        if "library_access" not in have:
+            registry.conn.execute("ALTER TABLE wb_projects ADD COLUMN library_access INTEGER NOT NULL DEFAULT 1")
+        if "members" not in {r[1] for r in registry.conn.execute("PRAGMA table_info(wb_sessions)")}:
+            registry.conn.execute("ALTER TABLE wb_sessions ADD COLUMN members TEXT NOT NULL DEFAULT '[]'")
+        registry.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS wb_lobby ON wb_projects(chat_only) WHERE chat_only=1")
         registry.conn.commit()
 
 
@@ -82,12 +102,15 @@ def _project(row) -> dict:
     d = dict(row)
     d["folders"] = json.loads(d["folders"] or "[]")
     d["auto_approve"] = bool(d["auto_approve"])
+    d["coding"] = bool(d["coding"])
+    d["chat_only"] = bool(d["chat_only"])
+    d["library_access"] = bool(d["library_access"])
     d["choices"] = json.loads(d.get("choices") or "{}")
     return d
 
 
 def create_project(registry: Registry, name: str, folders, engine: str = "dsh", auto_approve: bool = True,
-                   choices: dict | None = None) -> int:
+                   choices: dict | None = None, library_access: bool = True, coding: bool = False, checks: str = "") -> int:
     name = (name or "").strip()[:120]
     folders = _folders(folders)
     if not folders:
@@ -95,13 +118,24 @@ def create_project(registry: Registry, name: str, folders, engine: str = "dsh", 
     if not name:
         name = Path(folders[0]).name
     ts = now_iso()
-    cur = registry.execute("INSERT INTO wb_projects(name, folders, engine, auto_approve, choices, created_at, updated_at) "
-                           "VALUES (?,?,?,?,?,?,?)", (name, json.dumps(folders), engine, int(auto_approve),
-                                                      json.dumps(_choices(choices or {})), ts, ts))
+    cur = registry.execute("INSERT INTO wb_projects(name, folders, engine, auto_approve, choices, created_at, updated_at,"
+                           "library_access,coding,checks) VALUES (?,?,?,?,?,?,?,?,?,?)", (name, json.dumps(folders), engine, int(auto_approve),
+                           json.dumps(_choices(choices or {})), ts, ts, int(library_access), int(coding is True), commands(checks)))
     return cur.lastrowid
 
 
+def chat_project(registry: Registry) -> int:
+    """Create the private chat area lazily. Empty folders from portable restores must stay detached."""
+    ts = now_iso()
+    with registry.transaction() as con:
+        con.execute("INSERT OR IGNORE INTO wb_projects(name,chat_only,library_access,auto_approve,created_at,updated_at) "
+                    "VALUES ('',1,0,0,?,?)", (ts, ts))
+        return con.execute("SELECT id FROM wb_projects WHERE chat_only=1").fetchone()[0]
+
+
 def update_project(registry: Registry, pid: int, **changes) -> None:
+    if (project(registry, pid) or {}).get("chat_only"):
+        raise ValueError("普通对话没有项目文件夹。")
     cols, params = [], []
     if "name" in changes and changes["name"] is not None:
         cols.append("name=?")
@@ -112,17 +146,27 @@ def update_project(registry: Registry, pid: int, **changes) -> None:
             raise ValueError("至少选一个文件夹。")
         cols.append("folders=?")
         params.append(json.dumps(folders))
+    if changes.get("checks") is not None:
+        cols.append("checks=?")
+        params.append(commands(changes["checks"]))
+    elif changes.get("folders") is not None and folders != project(registry, pid)["folders"]:
+        cols.append("checks=''")
     if "engine" in changes and changes["engine"]:
         cols.append("engine=?")
         params.append(changes["engine"])
     if "choices" in changes and changes["choices"] is not None:
         cols.append("choices=?")
         params.append(json.dumps(_choices(changes["choices"])))
-    if "auto_approve" in changes and changes["auto_approve"] is not None:
-        cols.append("auto_approve=?")
-        params.append(int(bool(changes["auto_approve"])))
+    for flag in ("auto_approve", "library_access", "coding"):
+        if changes.get(flag) is not None:
+            cols.append(flag + "=?")
+            params.append(int(changes[flag] is True))
     if cols:
-        registry.execute(f"UPDATE wb_projects SET {', '.join(cols)}, updated_at=? WHERE id=?", (*params, now_iso(), pid))
+        with registry.transaction() as con:
+            old = project(registry, pid)
+            if changes.get("coding") is False or (changes.get("folders") is not None and folders != old["folders"]):
+                con.execute("DELETE FROM wb_command_rules WHERE project_id=?", (pid,))
+            con.execute(f"UPDATE wb_projects SET {', '.join(cols)}, updated_at=? WHERE id=?", (*params, now_iso(), pid))
 
 
 def project(registry: Registry, pid: int) -> dict | None:
@@ -131,7 +175,7 @@ def project(registry: Registry, pid: int) -> dict | None:
 
 
 def projects(registry: Registry) -> list[dict]:
-    return [_project(r) for r in registry.query("SELECT * FROM wb_projects ORDER BY updated_at DESC")]
+    return [_project(r) for r in registry.query("SELECT * FROM wb_projects WHERE chat_only=0 ORDER BY updated_at DESC")]
 
 
 def delete_project(registry: Registry, pid: int) -> None:
@@ -142,13 +186,14 @@ def delete_project(registry: Registry, pid: int) -> None:
             conn.execute("DELETE FROM wb_events WHERE session_id=?", (sid,))
             conn.execute("DELETE FROM wb_turns WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM wb_sessions WHERE project_id=?", (pid,))
+        conn.execute("DELETE FROM wb_command_rules WHERE project_id=?", (pid,))
         conn.execute("DELETE FROM wb_projects WHERE id=?", (pid,))
 
 
-def create_session(registry: Registry, project_id: int, engine: str, title: str = "") -> int:
+def create_session(registry: Registry, project_id: int, engine: str, title: str = "", members=None) -> int:
     ts = now_iso()
-    cur = registry.execute("INSERT INTO wb_sessions(project_id, title, engine, created_at, updated_at) "
-                           "VALUES (?,?,?,?,?)", (project_id, title[:200], engine, ts, ts))
+    cur = registry.execute("INSERT INTO wb_sessions(project_id, title, engine, created_at, updated_at, members) "
+                           "VALUES (?,?,?,?,?,?)", (project_id, title[:200], engine, ts, ts, json.dumps(members or [engine])))
     registry.execute("UPDATE wb_projects SET updated_at=? WHERE id=?", (ts, project_id))
     return cur.lastrowid
 
@@ -159,15 +204,22 @@ def session(registry: Registry, sid: int) -> dict | None:
         return None
     d = dict(row)
     d["options"] = json.loads(d["options"] or "{}")
+    d["members"] = json.loads(d["members"] or "[]") or [d["engine"]]
     return d
 
 
-def sessions(registry: Registry, project_id: int) -> list[dict]:
-    return [dict(r) for r in registry.query(
-        "SELECT * FROM wb_sessions WHERE project_id=? ORDER BY updated_at DESC", (project_id,))]
+def sessions(registry: Registry, project_id: int | None = None) -> list[dict]:
+    clause = "" if project_id is None else "WHERE s.project_id=?"
+    rows = registry.query(f"""SELECT s.id,s.project_id,s.title,s.engine,s.members,s.status,s.updated_at,p.chat_only,
+                            (SELECT t.status FROM wb_turns t WHERE t.session_id=s.id ORDER BY t.id DESC LIMIT 1) last
+                            FROM wb_sessions s JOIN wb_projects p ON p.id=s.project_id {clause}
+                            ORDER BY s.updated_at DESC, s.id DESC""", () if project_id is None else (project_id,))
+    return [{**dict(row), "members": json.loads(row["members"] or "[]") or [row["engine"]]} for row in rows]
 
 
 def set_session(registry: Registry, sid: int, **cols) -> None:
+    if "members" in cols:
+        cols["members"] = json.dumps(cols["members"])
     if "options" in cols:
         cols["options"] = json.dumps(cols["options"], ensure_ascii=False)
     sets = ", ".join(f"{k}=?" for k in cols)
@@ -240,3 +292,19 @@ def events(registry: Registry, sid: int, after: int = 0, limit: int = 2000) -> l
 
 def last_rev(registry: Registry, sid: int) -> int:
     return registry.one("SELECT COALESCE(MAX(rev), 0) AS r FROM wb_events WHERE session_id=?", (sid,))["r"]
+
+
+def event_page(registry: Registry, sid: int, after: int, limit: int = 250) -> tuple[list[dict], int, bool]:
+    """Stream in revision order. A later MAX(rev) query can skip a just-arrived chunk."""
+    rows = registry.query("SELECT * FROM wb_events WHERE session_id=? AND rev>? ORDER BY rev LIMIT ?",
+                          (sid, max(0, after), limit + 1))
+    out = [{**dict(row), "data": json.loads(row["data"])} for row in rows[:limit]]
+    rev = out[-1]["rev"] if out else max(0, after)
+    return sorted(out, key=lambda e: e["id"]), rev, len(rows) > limit
+
+
+def transcript(registry: Registry, sid: int, before_turn: int) -> list[dict]:
+    """Recent public messages in this room only. Never share permission inputs, traces or diagnostics."""
+    rows = registry.query("""SELECT kind, data FROM wb_events WHERE session_id=? AND turn_id<?
+                            AND kind IN ('user','agent') ORDER BY id DESC LIMIT 24""", (sid, before_turn))
+    return [{"kind": r["kind"], **json.loads(r["data"])} for r in reversed(rows)]

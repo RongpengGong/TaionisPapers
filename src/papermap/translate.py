@@ -27,7 +27,7 @@ import httpx
 import pymupdf
 import yaml
 
-from . import __version__, ocr
+from . import __version__, excluded_models, ocr, pdf_tasks
 from .config import Config, OFFICIAL_TRANSLATION_SERVICES, SIGN_IN_PROVIDERS, effective_llm
 from .evidence import document_revision
 from .kb_writer import atomic_write
@@ -106,6 +106,13 @@ class _Line(NamedTuple):
     text: str
     bold: bool
     reference_cell: bool = False
+    margin: int = 0
+
+
+def _margin(top: float, bottom: float, height: float) -> int:
+    """Only consider text wholly in one page margin as possible running furniture."""
+    edge = min(72., height * .1)
+    return 1 if bottom <= edge else -1 if top >= height - edge else 0
 
 
 def _mark_reference_cells(lines: list[_Line], boxes: list[tuple]) -> list[_Line]:
@@ -125,17 +132,18 @@ def _mark_reference_cells(lines: list[_Line], boxes: list[tuple]) -> list[_Line]
     return lines
 
 
-def _ocr_lines(words: list) -> list[_Line]:
-    lines = [_Line(line, False) for line in ocr.lines(words)]
-    if any(_REFS_HEAD.fullmatch(line.text.strip()) for line in lines):
-        boxes = []
-        for _, group in groupby(words, key=lambda word: word[5]):
-            box = pymupdf.Rect()
-            for word in group:
-                box |= pymupdf.Rect(word[:4])
-            boxes.append(tuple(box))
-        _mark_reference_cells(lines, boxes)
-    return lines
+def _ocr_lines(words: list, height: float) -> list[_Line]:
+    texts = ocr.lines(words)
+    boxes = []
+    for _, group in groupby(words, key=lambda word: word[5]):
+        left, top, right, bottom = next(group)[:4]
+        for x0, y0, x1, y1, *_ in group:
+            left, top = min(left, x0), min(top, y0)
+            right, bottom = max(right, x1), max(bottom, y1)
+        boxes.append((left, top, right, bottom))
+    lines = [_Line(text, False, margin=_margin(box[1], box[3], height))
+             for text, box in zip(texts, boxes, strict=True)]
+    return _mark_reference_cells(lines, boxes)
 
 
 def _caption_lead(lines: list[_Line]) -> str:
@@ -173,9 +181,10 @@ def _blocks(pdf: str | Path, cache: Path | None = None, *, automatic_ocr: bool =
         for i in range(doc.page_count):
             blocks = []
             page = doc[i]
+            height = page.cropbox.height
             found = ocr.page_words(page, cache, automatic=auto) if cache else None
             if found:
-                lines = _ocr_lines(found)
+                lines = _ocr_lines(found, height)
                 pages.append([{"lines": lines, "size": 11., "bold": False,
                                "chars": sum(len(line.text) for line in lines)}])
                 continue
@@ -184,6 +193,9 @@ def _blocks(pdf: str | Path, cache: Path | None = None, *, automatic_ocr: bool =
                     continue
                 lines, boxes, sizes, bold = [], [], Counter(), 0
                 native_lines = b.get("lines", [])
+                # Never remove the first/last line from a longer paragraph
+                # that happens to extend into the margin.
+                margin = _margin(b["bbox"][1], b["bbox"][3], height) if len(native_lines) <= 2 else 0
                 for ln in native_lines:
                     text = "".join(sp["text"] for sp in ln.get("spans", []))
                     if not text.strip():
@@ -195,7 +207,7 @@ def _blocks(pdf: str | Path, cache: Path | None = None, *, automatic_ocr: bool =
                         if sp.get("flags", 0) & 16 or re.search(r"bold|semibold|black|heavy", sp.get("font", ""), re.I):
                             lb += n
                     boxes.append(ln["bbox"])
-                    lines.append(_Line(text, lb >= max(1, len(text.strip())) * 0.6))
+                    lines.append(_Line(text, lb >= max(1, len(text.strip())) * 0.6, margin=margin))
                     bold += lb
                 total = sum(sizes.values())
                 if total:
@@ -305,16 +317,18 @@ def paragraphs(pdf: str | Path, cache: Path | None = None, *, automatic_ocr: boo
     def key(t: str) -> str:
         return re.sub(r"\d+", "#", t.strip().lower())[:120]
 
-    # running headers/footers: short lines repeated on many pages (page numbers normalised)
-    counts = Counter(k for page in pages for k in {key(line.text) for b in page for line in b["lines"] if len(line.text) < 200})
+    # Only deduplicate within the same margin. Numeric variation in a
+    # measurement or a numbered paragraph is not a running page number.
+    counts = Counter(k for page in pages for k in {
+        (line.margin, key(line.text)) for b in page for line in b["lines"] if line.margin and len(line.text) < 200})
     limit = max(3, int(len(pages) * 0.3))
-    repeated = {k for k, n in counts.items() if n >= limit and not _REFS_HEAD.fullmatch(k)
+    repeated = {(edge, k) for (edge, k), n in counts.items() if n >= limit and not _REFS_HEAD.fullmatch(k)
                 and not _AFTER_REFS.fullmatch(k)} if len(pages) >= 4 else set()
     if repeated:
         for page in pages:
             for block in page:
-                block["lines"] = [line for line in block["lines"]
-                                  if key(line.text) not in repeated or _LEGEND_RE.match(line.text.strip())]
+                block["lines"] = [line for line in block["lines"] if not line.margin or len(line.text) >= 200
+                                  or (line.margin, key(line.text)) not in repeated or _LEGEND_RE.match(line.text.strip())]
     out: list[dict] = []
     method_type_size = None
     for page_number, page in enumerate(_article_blocks(pages, body)):
@@ -497,6 +511,8 @@ def _pin_model(eff: dict) -> dict:
 
 
 def _restore_model(config: Config, pin: dict) -> dict:
+    if excluded_models.banned(config, pin["model"]):
+        raise TranslationError("这次翻译原来用的模型已在「不用的模型」名单里，请重新提交翻译。")
     eff = _model_settings(config, pin["provider"], pin["model"])
     if _route(eff) != pin["route"]:
         raise TranslationError("原模型的服务地址或请求配置已经改变，请重新提交翻译。")
@@ -823,6 +839,13 @@ def _reuse_previous(json_path: Path, paper_id: int, options: dict, paras: list[d
     return n
 
 
+def _prepare_translation(pdf: Path, cache: Path) -> tuple[list[dict], list[int]]:
+    paras = paragraphs(pdf, cache=cache)
+    if not paras:
+        raise TranslationError("no text found in the PDF (scanned image?)")
+    return paras, coverage_gaps(pdf, paras, cache=cache)
+
+
 def translate_paper(config: Config, registry: Registry, llm: LLMClient, paper_id: int, pdf: Path,
                     card_path: Path, taxonomy=None, service_id: str | None = None,
                     progress: Callable[[int, int], None] | None = None,
@@ -832,10 +855,9 @@ def translate_paper(config: Config, registry: Registry, llm: LLMClient, paper_id
     service, options = _translation_settings(config, registry, pdf, service_id, job)
     target = options["target"]
     cache = ocr.cache_for(pdf, config.data_dir)
-    paras = paragraphs(pdf, cache=cache)
-    if not paras:
-        raise TranslationError("no text found in the PDF (scanned image?)")
-    review_pages = coverage_gaps(pdf, paras, cache=cache)
+    paras, review_pages = pdf_tasks.run(_prepare_translation, pdf, cache)
+    if document_revision(current_pdf() if current_pdf else pdf) != options["revision"]:
+        raise TranslationError("翻译期间 PDF 已经改变，请重新提交翻译。")
     json_path = card_path.with_suffix(".translation.json")
     if review_pages and json_path.exists():
         try:
@@ -845,7 +867,7 @@ def translate_paper(config: Config, registry: Registry, llm: LLMClient, paper_id
         if (isinstance(old, dict) and old.get("paper_id", paper_id) == paper_id
                 and old.get("revision") in (None, options["revision"]) and isinstance(old.get("paragraphs"), list)):
             translated = _translated_rows(old["paragraphs"])
-            newly_missing = set(review_pages).difference(coverage_gaps(pdf, translated, cache=cache)) if translated else set()
+            newly_missing = set(review_pages).difference(pdf_tasks.run(coverage_gaps, pdf, translated, cache=cache)) if translated else set()
             if newly_missing:
                 raise TranslationError(f"此次提取可能漏掉 PDF 第 {page_ranges(sorted(newly_missing))} 页的内容，已保留原译文。")
     card = json.loads(row["card_json"] or "{}")

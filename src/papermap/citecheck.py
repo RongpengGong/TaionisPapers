@@ -12,13 +12,13 @@ from __future__ import annotations
 import json
 import re
 import threading
+from collections import defaultdict
 from pathlib import Path
 
 import pymupdf
 from rapidfuzz import fuzz
 
-from . import docx_out
-from .doi import normalize as norm_doi
+from . import docx_out, reference_match
 from .llm import LLMClient
 from .registry import Registry, now_iso
 from .i18n import prose_language
@@ -62,7 +62,7 @@ def ensure_schema(registry: Registry) -> None:
 REF_HEAD = re.compile(r"^\s*(references?|bibliography|literature( cited)?|works cited|参考文献|引用文献|literaturverzeichnis)\s*:?\s*$", re.I)
 NUM_CIT = re.compile(r"\[(\d+(?:\s*[-–,]\s*\d+)*)\]")
 AY_CIT = re.compile(r"\(([^()]*?(?:19|20)\d\d[a-z]?[^()]*)\)")
-AY_ONE = re.compile(r"([A-Z][\w'’\-]+(?:\s+(?:and|&)\s+[A-Z][\w'’\-]+|\s+et\s+al\.?)?),?\s+((?:19|20)\d\d)[a-z]?")
+AY_ONE = re.compile(r"([A-ZÀ-Þ\u4e00-\u9fff][\w'’\-]*(?:\s+(?:and|&)\s+[A-ZÀ-Þ][\w'’\-]+|\s+et\s+al\.?)?),?\s+((?:19|20)\d\d[a-z]{0,2})")
 # English sentences end with . ! ? and a space; Chinese ones with 。！？； and no space at all.
 SENT_SPLIT = re.compile(r"(?<=[。！？；])\s*|(?<=[.!?])\s+(?=[A-Z\[(“\"0-9\u4e00-\u9fff])")
 
@@ -109,31 +109,13 @@ def ref_number(entry: str, i: int) -> int:
 
 
 def match_reference(registry: Registry, entry: str):
-    """The library paper a reference-list entry points to (DOI, then title), or None."""
-    m = re.search(r"10\.\d{4,9}/[^\s\"<>]+", entry)
-    if m:
-        doi = norm_doi(m.group(0).rstrip(".,;)"))
-        if doi:
-            row = registry.paper_by_doi(doi)
-            if row is None:
-                alt = registry.one("SELECT paper_id FROM paper_dois WHERE doi=?", (doi,))
-                row = registry.get_paper(alt["paper_id"]) if alt else None
-            if row is not None and row["status"] != "ignored":
-                return row
-    low = entry.lower()
-    best, score = None, 0.0
-    for r in registry.query("SELECT id, title FROM papers WHERE status != 'ignored' AND title IS NOT NULL"):
-        t = (r["title"] or "").lower().strip(" .")
-        if len(t) < 20:
-            continue
-        s = fuzz.partial_ratio(t, low)
-        if s > score:
-            best, score = r, s
-    return registry.get_paper(best["id"]) if best is not None and score >= 92 else None
+    """Match one entry using the same rules as the full manuscript."""
+    matches, _ = reference_match.resolve(registry, [entry])
+    return registry.get_paper(matches[entry]) if matches[entry] is not None else None
 
 
 def _ay_key(name: str, year: str) -> str:
-    return re.sub(r"[^a-z]", "", name.split()[0].lower()) + year
+    return "".join(c for c in name.split()[0].lower() if c.isalpha()) + year
 
 
 def citations_in(sentence: str) -> tuple[list[str], str]:
@@ -150,54 +132,96 @@ def citations_in(sentence: str) -> tuple[list[str], str]:
 
 
 def create_from_docx(registry: Registry, name: str, data: bytes) -> dict:
+    """Parse once, verify the reference list locally and save a coherent run.
+
+    Reused labels and near-tied matches do not point to any paper. Keep all
+    such cases out of model requests until the user fixes the manuscript.
+    """
     ensure_schema(registry)
     body, refs = parse_docx(data)
-    numbered = {ref_number(e, i): e for i, e in enumerate(refs)}
-    by_ay: dict[str, str] = {}
-    for e in refs:
-        m = re.match(r"\s*(?:\[?\d+[\].)]?\s+)?([A-Z][\w'’\-]+).*?\b((?:19|20)\d\d)", e)
+    if len(refs) > 4000 or sum(map(len, body)) > 1_000_000:
+        raise ValueError("稿件太长，请按章节分别核对。")
+    numbered, by_ay, by_doi = defaultdict(list), defaultdict(list), defaultdict(list)
+    warnings = []
+
+    def warn(reason, detail):
+        if len(warnings) < 300:
+            warnings.append({"reason": reason, "detail": detail[:240]})
+
+    for i, entry in enumerate(refs):
+        numbered[str(ref_number(entry, i))].append(i)
+        m = re.match(r"\s*(?:\[?\d+[\].)]?\s+)?([^\W\d_][\w'’\-]*).*?\b((?:19|20)\d\d[a-z]{0,2})\b", entry)
         if m:
-            by_ay.setdefault(_ay_key(m.group(1), m.group(2)), e)
-    cache: dict[str, object] = {}
+            by_ay[_ay_key(m.group(1), m.group(2))].append(i)
+        doi = reference_match.identifier(entry)
+        if doi:
+            by_doi[doi].append(i)
+    for key, positions in numbered.items():
+        if len(positions) > 1:
+            warn("参考文献编号重复", f"[{key}]")
+    for doi, positions in by_doi.items():
+        if len(positions) > 1:
+            warn("同一 DOI 重复列出", doi)
 
-    def resolve(label: str):
-        entry = numbered.get(int(label)) if label.isdigit() else by_ay.get(label)
-        if entry is None and not label.isdigit():  # no reference list: first author + year in the library
-            name_, year = re.match(r"([a-z]+)(\d{4})", label).groups()
-            row = registry.one("SELECT * FROM papers WHERE status != 'ignored' AND year=? AND lower(first_author) LIKE ?",
-                               (int(year), f"%{name_}%"))
-            return ("", row)
-        if entry is None:
-            return ("", None)
-        if entry not in cache:
-            cache[entry] = match_reference(registry, entry)
-        return (entry, cache[entry])
-
-    cur = registry.execute("INSERT INTO cite_runs(name, source, status, created_at) VALUES (?,?,?,?)",
-                           (name[:200] or "manuscript.docx", "docx", "parsed", now_iso()))
-    run_id = int(cur.lastrowid)
-    n_items = 0
+    items, used, lookup = [], set(), {}
     for pi, para in enumerate(body):
         for si, sent in enumerate(SENT_SPLIT.split(para)):
             labels, clean = citations_in(sent)
             for label in labels:
-                entry, row = resolve(label)
-                verdict = "pending" if row is not None else "not_in_library"
-                registry.execute(
-                    "INSERT INTO cite_items(run_id, para, sent, sentence, ref_label, ref_text, paper_id, verdict) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (run_id, pi, si, clean or sent, label, entry[:600], row["id"] if row is not None else None, verdict))
-                n_items += 1
-    _update_totals(registry, run_id)
-    registry.execute("UPDATE cite_runs SET refs_json=? WHERE id=?",
-                     (json.dumps({"entries": len(refs), "matched": sum(1 for v in cache.values() if v is not None)}), run_id))
+                if label not in lookup:
+                    positions = (numbered if label.isdigit() else by_ay).get(label, ())
+                    used.update(positions)
+                    if len(positions) == 1:
+                        lookup[label] = refs[positions[0]], None
+                    elif positions:
+                        if not label.isdigit():
+                            warn("同作者同年份存在歧义", label)
+                        lookup[label] = "", None
+                    else:
+                        warn("正文引文缺少书目条目", label)
+                        pid = None
+                        if not refs and not label.isdigit():
+                            m = re.fullmatch(r"([^\d]+)(\d{4})", label)
+                            if m:
+                                candidates = registry.query("""SELECT id FROM papers
+                                    WHERE status!='ignored' AND year=? AND lower(first_author)=? LIMIT 2""",
+                                                            (int(m[2]), m[1]))
+                                if len(candidates) == 1:
+                                    pid = candidates[0]["id"]
+                                elif candidates:
+                                    warn("同作者同年份存在歧义", label)
+                        lookup[label] = "", pid
+                items.append((pi, si, clean or sent, label))
+                if len(items) > 25_000:
+                    raise ValueError("稿件太长，请按章节分别核对。")
+    for i, entry in enumerate(refs):
+        if i not in used:
+            warn("正文未检测到对应引文", entry)
+    matches, ambiguous = reference_match.resolve(registry, [e for e, _ in lookup.values() if e])
+    for entry in sorted(ambiguous):
+        warn("多个题名匹配，未自动关联", entry)
+    rows = []
+    for pi, si, sent, label in items:
+        entry, pid = lookup[label]
+        pid = matches.get(entry) if entry else pid
+        rows.append((pi, si, sent, label, entry[:600], pid, "pending" if pid is not None else "not_in_library"))
+    total = len({(pi, si) for pi, si, _, _, _, _, verdict in rows if verdict == "pending"})
+    info = {"entries": len(refs), "matched": sum(v is not None for v in matches.values()), "warnings": warnings}
+    with registry.transaction() as con:
+        cur = con.execute("INSERT INTO cite_runs(name,source,status,created_at,total,refs_json) VALUES (?,?,?,?,?,?)",
+                          (name[:200] or "manuscript.docx", "docx", "parsed", now_iso(), total,
+                           json.dumps(info, ensure_ascii=False)))
+        run_id = int(cur.lastrowid)
+        con.executemany(
+            "INSERT INTO cite_items(run_id,para,sent,sentence,ref_label,ref_text,paper_id,verdict) "
+            "VALUES (?,?,?,?,?,?,?,?)", ((run_id, *r) for r in rows))
     return summary(registry, run_id)
 
 
 def create_from_draft(registry: Registry, draft: dict) -> dict:
     """A draft from the writing page: its [P#] markers already name the papers."""
     ensure_schema(registry)
-    by_sid = {s["id"]: s["paper_id"] for s in draft["sources"]}
+    by_sid = {s["id"]: s["paper_id"] for s in draft["sources"] if not s.get("missing")}
     cur = registry.execute("INSERT INTO cite_runs(name, source, status, created_at) VALUES (?,?,?,?)",
                            (("写作草稿：" + draft["topic"])[:200], "draft", "parsed", now_iso()))
     run_id = int(cur.lastrowid)
@@ -355,11 +379,15 @@ def stop(run_id: int) -> None:
 def _run(pipeline, run_id: int, stop_ev: threading.Event) -> None:
     registry, config = pipeline.registry, pipeline.config
     language = prose_language(config)
+    task = registry.activity.start("citecheck", f"/citecheck?id={run_id}")
+    outcome = "error"
     try:
         groups = registry.query("SELECT para, sent, sentence FROM cite_items WHERE run_id=? AND verdict='pending' "
                                 "GROUP BY para, sent ORDER BY para, sent", (run_id,))
-        for g in groups:
+        for index, g in enumerate(groups):
+            task.progress(index, len(groups))
             if stop_ev.is_set():
+                outcome = "stopped"
                 registry.execute("UPDATE cite_runs SET status='stopped' WHERE id=?", (run_id,))
                 return
             items = registry.query("SELECT * FROM cite_items WHERE run_id=? AND para=? AND sent=? AND verdict='pending'",
@@ -391,10 +419,12 @@ def _run(pipeline, run_id: int, stop_ev: threading.Event) -> None:
         registry.execute("UPDATE cite_runs SET status='done', finished_at=?, model=? WHERE id=?",
                          (now_iso(), pipeline.llm.model, run_id))
         registry.log("info", f"Citation check #{run_id} finished")
+        outcome = "done"
     except Exception as exc:  # noqa: BLE001
         registry.execute("UPDATE cite_runs SET status='error', message=? WHERE id=?", (str(exc)[:500], run_id))
         registry.log("error", f"Citation check #{run_id} failed: {exc}")
     finally:
+        task.finish(outcome)
         _threads.pop(run_id, None)
 
 
@@ -408,7 +438,9 @@ def summary(registry: Registry, run_id: int) -> dict:
         "SELECT verdict, count(*) AS n FROM cite_items WHERE run_id=? GROUP BY verdict", (run_id,))}
     papers = registry.one("SELECT count(DISTINCT paper_id) AS n FROM cite_items WHERE run_id=? AND paper_id IS NOT NULL",
                           (run_id,))["n"]
-    return {**dict(run), "counts": counts, "papers": papers, "refs": json.loads(run["refs_json"] or "{}"),
+    refs = json.loads(run["refs_json"] or "{}") or {}
+    warnings = refs.pop("warnings", [])
+    return {**dict(run), "counts": counts, "papers": papers, "refs": refs, "warnings": warnings,
             "items": sum(counts.values())}
 
 
@@ -431,9 +463,13 @@ def delete(registry: Registry, run_id: int) -> None:
     registry.execute("DELETE FROM cite_runs WHERE id=?", (run_id,))
 
 
-def report_md(registry: Registry, run_id: int, labels: dict) -> str:
+def report_md(registry: Registry, run_id: int, labels: dict, tr=str) -> str:
     s = summary(registry, run_id)
     lines = [f"# {s['name']}", ""]
+    if s["warnings"]:
+        lines += ["## " + tr("书目一致性初查"), ""]
+        lines += [f"- {tr(w['reason'])} · {w['detail']}" for w in s["warnings"]]
+        lines += ["", "## " + tr("引用核对"), ""]
     for it in items(registry, run_id):
         lines.append(f"- **{labels.get(it['verdict'], it['verdict'])}** · [{it['ref_label']}] "
                      f"{(it['first_author'] or '')} {it['year'] or ''} — {it['sentence']}")

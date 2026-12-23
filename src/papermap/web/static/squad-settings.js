@@ -146,6 +146,9 @@
     };
     setTimeout(check, 1500);
   }
+  document.addEventListener("pm:models-changed", () => {
+    if (!edited) location.reload(); else $("sqs_msg").textContent = t("名单已生效。保存后刷新这一页，各角色的模型会跟着更新。");
+  });
   $("sqs_refresh").addEventListener("click", async () => {
     $("sqs_refresh").disabled = true; $("sqs_msg").textContent = t("正在检查订阅…");
     try { await post("/api/squads/models/refresh", {}); location.reload(); }

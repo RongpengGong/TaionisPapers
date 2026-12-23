@@ -697,3 +697,28 @@ def test_the_minutes_become_a_sheet(room, registry, monkeypatch):
     ran = room.web.post(f"/api/assistant/sheet/{said['sheet']['id']}/run", json=dict(csrf=room.csrf)).json()
     assert ran["ok"] and list((room.pipe.config.knowledge_dir / "notes").glob("*.md"))
     assert 'data-talk="carry"' in room.web.get(room.url).text
+
+
+def test_seminar_collection_reaches_the_member_once_per_paper(room, registry):
+    group = registry.create_collection("ROBO1")
+    child = registry.create_collection("Subset", group)
+    papers = [registry.create_paper(title=f"Study {i:02}", abstract="Evidence " * 400) for i in range(20)]
+    registry.add_to_collection(group, papers[:15])
+    registry.add_to_collection(child, papers[10:])
+    other = registry.create_collection("ROBO1 research")
+    registry.add_to_collection(other, [registry.create_paper(title="Outside paper")])
+    page = room.web.get("/meetings?space=seminar").text
+    assert 'data-kind="collections"' in page and f'data-collection="{group}"' in page
+    result = room.web.get("/api/meetings/materials", params={"kind": "paper", "group": group}).json()
+    assert not result["more"] and len(result["items"]) == 20
+    refs = [{"kind": "paper", "id": item["id"]} for item in result["items"]]
+    room.plans = [dict(say="", next=[dict(member="figures", ask="Review the papers")])]
+    room.create(materials=refs)
+    saved = registry.one("SELECT material_refs FROM meetings WHERE id=?", (room.id,))
+    assert [int(r["id"]) for r in json.loads(saved["material_refs"])] == papers[::-1]
+    context = room.spoken[0][2]
+    assert "Outside paper" not in context
+    for index, pid in enumerate(reversed(papers), 1):
+        title = f"Study {20 - index:02}"
+        assert context.count(f"〔资料{index}〕 {title}\n") == 1
+        assert f"P{pid} {title}" in context

@@ -15,7 +15,7 @@
   const looksLikeCommand = text => !!text && text.length < 1500 && CMD.test(text)
     && !(QUESTION.test(text) && !/(打开|跳到|标|加入|列出|找出|open|list|mark)/i.test(text));
 
-  const refreshPage = () => { if (!document.querySelector("#meeting.mr")) window.pmSoftReload?.(); };  // a meeting keeps itself up to date
+  const refreshPage = () => { if (!document.querySelector("#meeting.mr, #wb")) window.pmSoftReload?.(); };  // a meeting keeps itself up to date
 
   const STATUS = { pending: "待执行", running: "执行中", done: "已执行", partial: "部分完成", failed: "没有完成", cancelled: "已取消", undone: "已撤销", undoing: "正在撤销" };
   const LEVEL = { change: "", costly: "花费 / 影响较大", propose: "知识改动，由你确认" };
@@ -129,7 +129,7 @@
     setTimeout(() => { location.href = o.url; }, 350);
   }
 
-  const selected = () => [...document.querySelectorAll(".paper-row.multi")].map(r => r.dataset.id);
+  const selected = () => window.pmSelectedPaperIds?.() ?? [...document.querySelectorAll(".paper-row.multi")].map(r => r.dataset.id);
   const currentPaper = () => new URLSearchParams(location.search).get("id")
     || (location.pathname.match(/^\/(?:reader|paper)\/(\d+)/) || [])[1]
     || document.querySelector(".paper-row.active, .paper-row.on")?.dataset.id || "";

@@ -901,14 +901,14 @@ def test_settings_page_never_waits_for_subscription_clis(lib, registry, config, 
     web, pipe, pid, qid = lib
     key = _with_custom_model(config)
     release = threading.Event()
-    real = chat.model_choices
+    real = chat.all_models
 
     def slow(cfg, probe_all=False, offline=False):
         if not offline:
             release.wait(5)  # a CLI that takes long to answer
         return real(cfg, probe_all=probe_all, offline=offline)
 
-    monkeypatch.setattr(chat, "model_choices", slow)
+    monkeypatch.setattr(chat, "all_models", slow)
     t0 = time.monotonic()
     page = web.get("/squads/settings").text
     assert time.monotonic() - t0 < 2 and "data-probing" in page and "deepseek-v4.1-flash" in page
@@ -928,3 +928,37 @@ def test_settings_page_never_waits_for_subscription_clis(lib, registry, config, 
     page = web.get("/squads/settings").text
     assert time.monotonic() - t0 < 2 and "data-probing" not in page and key.split("|")[1] in page
     release.set()
+
+
+def test_uncertain_call_pauses_and_confirmed_resume_uses_checkpoint(lib, registry):
+    web, pipe, pid, qid = lib
+    script = check_script(pid, qid)
+    use(pipe, script)
+    rid = store.create_run(registry, "check", "核对", "", {"question_ids": [qid]}, 0, 0)
+    runtime.Squad(pipe, rid).lead_turn()
+    store.set_task(registry, rid, "s1", status="running", busy="think", busy_since="yesterday")
+    store.set_run(registry, rid, status="running")
+    store.save_point(registry, rid, "s1", 1, [("search", f"[P{pid}]", 0)], "first-step-notes")
+    script.steps["s1"] = 1
+    runtime.SquadRunner(pipe).recover()
+    row = store.get_run(registry, rid)
+    assert row["status"] == "stopped" and row["message"] == runtime.M.INTERRUPTED
+    assert len(script.calls) == 1
+    with pytest.raises(ValueError):
+        runtime.follow_up(pipe, rid, "lead", "Do not silently re-bill")
+    with pytest.raises(ValueError):
+        runtime.resume(pipe, rid, False, row["updated_at"])
+    token = _token(web)
+    response = web.post(f"/api/squads/{rid}/resume",
+                        json={"csrf": token, "updated_at": row["updated_at"], "confirmed": True})
+    assert response.json()["ok"]
+    for _ in range(100):
+        if store.get_run(registry, rid)["status"] == "done":
+            break
+        time.sleep(.05)
+    assert store.get_run(registry, rid)["status"] == "done"
+    with pytest.raises(ValueError):
+        runtime.resume(pipe, rid, True, row["updated_at"])
+    assert script.steps["s1"] == 2
+    assert "first-step-notes" in next(u for role, u in script.calls if role == "searcher")
+    assert not registry.query("SELECT * FROM squad_checkpoints")

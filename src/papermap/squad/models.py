@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import chat
+from .. import chat, excluded_models
 from ..config import PRESETS, PROVIDERS, SIGN_IN_PROVIDERS
 from ..i18n import L
 from .teams import ADDITIONAL_MEMBERS
@@ -102,7 +102,7 @@ def _read_disk(config, sig: str) -> list[dict] | None:
 
 
 def _probe(config, sig: str) -> list[dict]:
-    found = chat.model_choices(config, probe_all=True)
+    found = chat.all_models(config, probe_all=True)
     with _lock:
         _cache.update(at=time.monotonic(), probed=True, choices=found, sig=sig, skip_disk=False)
     _write_disk(config, sig, found)
@@ -110,6 +110,18 @@ def _probe(config, sig: str) -> list[dict]:
 
 
 def choices(config, probe: bool = False, wait: bool = True) -> list[dict]:
+    """Model choices without the excluded ones. The kept list holds every model, so excluding one or
+    taking it back needs no new check of the subscriptions."""
+    return excluded_models.keep(config, _every(config, probe, wait))
+
+
+def replacement(config, role: str) -> dict:
+    """The model that takes over for an excluded one stored with a member doing ``role``'s work."""
+    roles = settings(config)["roles"]
+    return dict((roles.get(role) or roles["reader"])["candidates"][0])
+
+
+def _every(config, probe: bool, wait: bool) -> list[dict]:
     """Model choices including every signed-in subscription. Probing the subscription CLIs takes many
     seconds, so a list checked earlier (kept in memory, and on disk across restarts) is used at once and
     refreshed in the background; only the very first check, or one after ``forget()``, waits."""
@@ -134,9 +146,9 @@ def choices(config, probe: bool = False, wait: bool = True) -> list[dict]:
     if not wait or _probing.is_set():
         # nothing checked yet: show what needs no CLI (API keys and the main model) and check meanwhile
         probe_in_background(config)
-        return chat.model_choices(config, offline=True)
+        return chat.all_models(config, offline=True)
     if not probe:
-        return chat.model_choices(config)
+        return chat.all_models(config)
     return _probe(config, sig)
 
 
@@ -213,6 +225,7 @@ def settings(config) -> dict:
     for role in ROLE_ORDER:
         r = (raw.get("roles") or {}).get(role) or {}
         cands = [c for c in (r.get("candidates") or []) if isinstance(c, dict) and isinstance(c.get("model"), str)]
+        cands = excluded_models.candidates(config, cands)
         roles[role] = {"candidates": cands or [{"model": "main", "effort": ""}],
                        "extra": str(r.get("extra") or "")[:2000],
                        "max_steps": int(r["max_steps"]) if str(r.get("max_steps") or "").isdigit() else None}
@@ -249,6 +262,8 @@ def validate(config, body: dict) -> dict:
         cands = []
         for c in (r.get("candidates") or [])[:5]:
             key, effort = str(c.get("model") or ""), str(c.get("effort") or "")
+            if excluded_models.banned(config, key):
+                continue
             if key not in known:
                 raise ValueError("有一个角色选了还没有配置好的模型，请重新检查订阅后再选。")
             if effort and effort not in known[key]["efforts"]:
@@ -329,7 +344,7 @@ class RoleModels:
 
     def _candidates(self, role: str) -> list[dict]:
         r = self.s["roles"].get(role) or {"candidates": []}
-        out = list(r["candidates"])
+        out = excluded_models.candidates(self.config, r["candidates"])
         if not any(c["model"] == "main" for c in out):
             out.append({"model": "main", "effort": ""})
         return out
@@ -337,7 +352,8 @@ class RoleModels:
     def pick(self, role: str) -> dict:
         """{'key','eff','label','provider','fallback'}; 'main' with eff None means the default model."""
         with self._lock:
-            if role in self.picked and self.picked[role]["key"] not in self.failed:
+            if role in self.picked and self.picked[role]["key"] not in self.failed \
+                    and not excluded_models.banned(self.config, self.picked[role]["key"]):
                 return self.picked[role]
             found = None
             cands = self._candidates(role)

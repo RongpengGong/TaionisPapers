@@ -200,13 +200,19 @@ def start(pipeline, text: str, take_in=None) -> dict:
         _jobs[token] = job
 
     def run() -> None:
+        task = pipeline.registry.activity.start("id-import", "/")
+        task.progress(0, len(ids))
         try:
             for kind, value in ids:
                 item = add_one(pipeline, kind, value, take_in)
                 with _jobs_lock:
                     job["items"].append(item)
                     job["done"] += 1
+                task.progress(job["done"], job["total"])
         finally:
+            failed = job["done"] != job["total"] or any(i["status"] == "error" for i in job["items"])
+            unmatched = any(i["status"] == "not_found" for i in job["items"])
+            task.finish("error" if failed else "needs_review" if unmatched else "done")
             with _jobs_lock:
                 job["finished"] = True
             n = sum(1 for i in job["items"] if i["status"] in ("downloading", "wanted"))

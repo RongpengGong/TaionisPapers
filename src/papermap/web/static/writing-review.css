@@ -1,0 +1,19 @@
+.w-panel { margin:12px 0; padding:13px 15px; border:1px solid var(--line); border-radius:15px; background:color-mix(in srgb,var(--card) 48%,transparent); }
+.w-panel summary { cursor:pointer; font-size:14px; line-height:1.55; }
+.w-panel[open] summary { margin-bottom:12px; }
+.write-tools > :is(button,.ghost-btn) { margin:0; min-height:34px; min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.w-ref > button { flex:none; margin:0; }
+.w-ref > div { min-width:0; }
+#w-select > .ghost-btn { margin:0 6px 0 0; }
+#w-choices,#w-bibliography { overflow:auto; max-height:255px; margin:9px 0 0; }
+#w-choices label,.w-ref { display:flex; align-items:baseline; gap:9px; padding:8px; border-top:1px solid var(--line); font-size:14px; overflow-wrap:anywhere; }
+#w-choices label { cursor:pointer; }
+#w-choices input { flex:none; }
+#w-choices label:hover { background:var(--accent-soft); }
+#w-status:empty { display:none; }
+#w-raw { width:100%; min-height:200px; line-height:1.8; margin-bottom:12px; }
+.w-ref p,.w-issue p { margin:4px 0; }
+.w-issue { border-left:3px solid var(--warn); font-size:13px; padding:3px 12px; margin:12px 0; overflow-wrap:anywhere; }
+.w-issue p { font-size:14px; line-height:1.7; }
+#w-setup select { max-width:min(100%,320px); }
+#w-setup .row { flex-wrap:wrap; }

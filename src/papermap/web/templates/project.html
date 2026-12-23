@@ -7,6 +7,9 @@
     {% if p.status == 'archived' %}<span class="badge soft">{{ _("已归档") }}</span>{% endif %}
     <span class="grow"></span>
     <button type="button" class="ghost-btn" data-jot>✎ {{ _("记一条随笔") }}</button>
+    {% if not request.state.remote and p.status == 'active' %}<a class="ghost-btn" href="/tracking/brief?project={{ p.id }}">{{ _("科研情报") }}</a>
+    <a class="ghost-btn" href="/memory?project={{ p.id }}">{{ _("科研记忆") }}</a>{% endif %}
+    {% if p.status == 'active' %}<a class="ghost-btn" href="/write?scope=p:{{ p.id }}">{{ _("综合写作") }}</a>{% endif %}
     <a class="ghost-btn" href="/qa?scope=p:{{ p.id }}">{{ _("在这个项目里提问") }}</a>
     <details class="project-more"><summary class="ghost-btn">⋯</summary>
       <div class="menu-pop">
@@ -15,7 +18,7 @@
         <button type="button" class="danger" data-delete>{{ _("删除项目") }}</button>
       </div></details>
   </div>
-  <p class="muted small"><a href="/projects">← {{ _("全部项目") }}</a> · {{ _("{n} 个研究问题", n=ov.questions|length) }} · {{ _("{n} 篇论文", n=ov.papers|length) }} · {{ _("{n} 条随笔", n=ov.jots|length) }}</p>
+  <p class="muted small"><a href="/projects">← {{ _("全部项目") }}</a> · {{ _("{n} 个研究问题", n=ov.questions|length) }} · {{ _("{n} 篇论文", n=ov.paper_count) }} · {{ _("{n} 条随笔", n=ov.jots|length) }}</p>
 
   <section class="card project-goal-box">
     <h3>{{ _("目标或假设") }} <button type="button" class="note-act" data-edit-goal>{{ _("编辑") }}</button></h3>
@@ -40,7 +43,7 @@
   </section>
 
   <section class="card">
-    <h3>{{ _("论文范围") }} <span class="muted small">{{ _("分组、学科里的论文，加上单独加入的论文和研究问题下有摘录的论文") }}</span></h3>
+    <h3 id="project-papers">{{ _("论文范围") }} <span class="muted small">{{ _("分组、学科里的论文，加上单独加入的论文和研究问题下有摘录的论文") }}</span></h3>
     <div class="row project-chips">
       {% for g in ov.groups %}<span class="group-chip">{{ _("分组") }} · {{ g.name }}<button type="button" data-unlink="collection" data-ref="{{ g.id }}" title="{{ _("移除") }}">×</button></span>{% endfor %}
       {% for f in ov.fields %}<span class="group-chip">{{ _("学科") }} · {{ fname(f) }}<button type="button" data-unlink="field" data-ref="{{ f.slug }}" title="{{ _("移除") }}">×</button></span>{% endfor %}
@@ -51,8 +54,12 @@
       {% if all_fields %}<select data-add="field" aria-label="{{ _("加入学科") }}"><option value="">{{ _("＋ 学科…") }}</option>{% for f in all_fields %}<option value="{{ f.slug }}">{{ fname(f) }}</option>{% endfor %}</select>{% endif %}
       <span class="project-paper-search"><input type="search" data-paper-q placeholder="{{ _("＋ 搜索论文加入") }}" aria-label="{{ _("搜索论文加入") }}"><span class="link-pop" data-paper-pop hidden></span></span>
     </div>
-    {% if ov.papers %}<ol class="project-papers">{% for pp in ov.papers[:60] %}<li><a href="/?id={{ pp.id }}">{{ pp.title }}</a> <span class="muted small">{{ pp.first_author or '' }} {{ pp.year or '' }}{% if pp.journal %} · {{ pp.journal }}{% endif %}{% if pp.starred %} · ★{% endif %}{% if pp.read_status == 'read' %} · {{ _("已读") }}{% endif %}</span></li>{% endfor %}</ol>
-    {% if ov.papers|length > 60 %}<p class="muted small">{{ _("还有") }} {{ ov.papers|length - 60 }} {{ _("篇…") }}</p>{% endif %}
+    {% if ov.papers %}<ol class="project-papers" start="{{ (ov.page-1)*60+1 }}">{% for pp in ov.papers %}<li><a href="/?id={{ pp.id }}">{{ pp.title }}</a> <span class="muted small">{{ pp.first_author or '' }} {{ pp.year or '' }}{% if pp.journal %} · {{ pp.journal }}{% endif %}{% if pp.starred %} · ★{% endif %}{% if pp.read_status == 'read' %} · {{ _("已读") }}{% endif %}</span></li>{% endfor %}</ol>
+    {% if ov.pages > 1 %}<nav class="row small" aria-label="{{ _('论文范围') }}">
+      {% if ov.page > 1 %}<a class="ghost-btn" href="?page={{ ov.page-1 }}#project-papers">{{ _("上一页") }}</a>{% endif %}
+      <span>{{ ov.page }} / {{ ov.pages }}</span>
+      {% if ov.page < ov.pages %}<a class="ghost-btn" href="?page={{ ov.page+1 }}#project-papers">{{ _("下一页") }}</a>{% endif %}
+    </nav>{% endif %}
     {% else %}<p class="muted small">{{ _("还没有论文。加入分组、学科或单篇论文，或者挂上有摘录的研究问题。") }}</p>{% endif %}
   </section>
 
@@ -100,7 +107,7 @@
   });
   root.querySelector("[data-status]").addEventListener("click", e => post(`/api/projects/${id}`, { status: e.currentTarget.dataset.status }).then(done));
   root.querySelector("[data-delete]").addEventListener("click", async () => {
-    const msg = t("删除这个项目？") + "\n\n" + t("只删除项目本身；研究问题、论文、随笔都保留。");
+    const msg = t("删除这个项目？") + "\n\n" + t("研究问题、论文和随笔会保留。项目记忆会移入个人空间的归档。");
     const ok = window.pmDialog ? await window.pmDialog(msg, { okText: t("删除"), danger: true }) : confirm(msg);
     if (!ok) return;
     const r = await post(`/api/projects/${id}/delete`, {});

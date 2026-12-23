@@ -17,7 +17,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime
 
 from ..jobs import _worker_lock
-from ..llm import BudgetExceeded, LLMError, LLMNotConfigured, PlanLimit, compute_cost
+from ..llm import BudgetExceeded, LLMNotConfigured, PlanLimit, compute_cost
 from ..registry import now_iso
 from . import cite, roles, store, teams, tools
 from . import messages as M
@@ -196,6 +196,11 @@ class SquadRunner:
                 lock = _worker_lock(self.registry.db_path, "squad")
                 if lock:
                     # We own the worker: anything 'running' belonged to a process that is gone.
+                    # A lost provider reply may already be billed. Wait for explicit approval in that case.
+                    db.execute("""UPDATE squad_runs SET status='stopped', message=?, updated_at=?
+                        WHERE status='running' AND (lead_since!='' OR EXISTS (
+                        SELECT 1 FROM squad_tasks t WHERE t.run_id=squad_runs.id AND t.status='running'
+                        AND t.busy_since!=''))""", (M.INTERRUPTED, now_iso()))
                     db.execute("UPDATE squad_runs SET status='queued', updated_at=? WHERE status='running'", (now_iso(),))
                     db.execute("UPDATE squad_runs SET status='stopped', updated_at=? WHERE status='stopping'", (now_iso(),))
                     db.execute("UPDATE squad_tasks SET status='queued' WHERE status='running' AND run_id IN "
@@ -572,7 +577,7 @@ class Squad:
         user = "\n".join([
             f"GOAL FROM THE RESEARCHER: {run['goal'] or '(see assignment)'}",
             f"MONEY SPENT SO FAR: ${run['spent_usd']:.3f} of cap {cap}",
-            *([f"", f"THE RESEARCHER ASKED THIS WHILE LOOKING AT THE PAGE \"{self.params.get('page_title', '')}\":",
+            *(["", f"THE RESEARCHER ASKED THIS WHILE LOOKING AT THE PAGE \"{self.params.get('page_title', '')}\":",
                str(self.params["page_context"])[:4000]] if self.params.get("page_context") else []),
             "", "LIBRARY:", tools.library_overview(tools.Ctx(self.pipeline, self.run_id), {})[:6000],
             "", "TASK BOARD:", self._board_text(),
@@ -622,9 +627,7 @@ class Squad:
                         block += "\nVERBATIM QUOTES THIS TEAMMATE FILED:\n" + "\n".join(
                             f"- [P{q['paper_id']}] p.{q['page'] + 1}: \"{q['quote']}\"" for q in quotes[:20])
                 inputs.append(block)
-        history: list[tuple[str, str, int]] = []  # (call, result, step)
-        notes: list[str] = []  # messages from the researcher
-        jot = ""               # the member's own notes, carried across steps
+        start_step, history, jot = store.resume_point(reg, self.run_id, task["key"])
 
         def validate(d: dict) -> list[str]:
             if d.get("done"):
@@ -643,8 +646,10 @@ class Squad:
 
         store.log(reg, self.run_id, member.key, "start", task["title"], task["key"])
         store.set_task(reg, self.run_id, task["key"], max_steps=member.max_steps, thought="")
-        for step in range(member.max_steps):
-            notes += store.take_messages(reg, self.run_id, task["key"])
+        if start_step:
+            store.log(reg, self.run_id, "system", "note", M.RESUMED, task["key"], {"step": start_step})
+        for step in range(start_step, member.max_steps):
+            notes = store.instructions(reg, self.run_id, task["key"])
             last = step == member.max_steps - 1
             user = self._member_prompt(task, inputs, notes, history, step, member.max_steps, last, jot)
             res = self.ask(system, user, validate, f"squad_{member.key}", task["key"], member.key,
@@ -671,6 +676,10 @@ class Squad:
                 store.log(reg, self.run_id, member.key, "action", f"{a['tool']} {brief}", task["key"],
                           {"observation": obs[:1500]})
                 history.append((f"{a['tool']}({brief})", obs, step))
+            # Keep recent tool results in full and bound the older observations just as the prompt does.
+            saved = [(call, obs if at > step - FULL_STEPS else obs[:OLD_RESULT_CHARS], at)
+                     for call, obs, at in history]
+            store.save_point(reg, self.run_id, task["key"], step + 1, saved, jot)
         summary = "（步数用完，未写完报告。）\n\n" + (jot + "\n\n" if jot else "") + \
             "\n".join(f"- {h[0]}" for h in history[-8:])
         store.set_task(reg, self.run_id, task["key"], status="done", result={"summary": summary}, finished_at=now_iso())
@@ -844,6 +853,8 @@ def follow_up(pipeline, run_id: int, to: str, text: str) -> None:
     run = store.get_run(reg, run_id)
     if run is None:
         raise ValueError(M.NO_RUN)
+    if run["status"] == "stopped" and run["message"] == M.INTERRUPTED:
+        raise ValueError(M.INTERRUPTED)
     if run["template"] == "solo":
         return ask_member(pipeline, run_id, text)
     text = (text or "").strip()
@@ -855,6 +866,18 @@ def follow_up(pipeline, run_id: int, to: str, text: str) -> None:
     store.log(reg, run_id, "user", "user", text, to, delivered=False)
     if run["status"] in ("done", "stopped", "error"):
         squad_runner(pipeline).start(run_id)
+
+
+def resume(pipeline, run_id: int, approved: bool, stamp: str) -> None:
+    reg = pipeline.registry
+    with reg.transaction() as db:
+        changed = approved is True and db.execute("""UPDATE squad_runs SET status='queued',message='',updated_at=?
+            WHERE id=? AND status='stopped' AND deleted='' AND updated_at=? AND (cap_usd=0 OR spent_usd<cap_usd)""",
+                                                   (now_iso(), run_id, stamp)).rowcount
+        if not changed:
+            raise ValueError(M.RELOAD)
+    store.log(reg, run_id, "system", "note", M.RESUMED)
+    squad_runner(pipeline).schedule()
 
 
 def stop(pipeline, run_id: int) -> None:

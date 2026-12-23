@@ -33,9 +33,9 @@
 <section class="card">
   {% for axis, title in [('method', _('方法学（知识地图主结构）')), ('topic', _('主题（交叉标签）'))] %}
   <h3>{{ title }}</h3>
-  <table><tr><th>slug</th><th>{{ _("名称") }}</th><th>{{ _("判别说明（给模型看）") }}</th></tr>
+  <div class="pm-table-scroll"><table><tr><th>slug</th><th>{{ _("名称") }}</th><th>{{ _("判别说明（给模型看）") }}</th></tr>
   {% for c in tax.axis(axis) %}<tr><td><code>{{ c.slug }}</code></td><td>{{ fname(c) }}<br><span class="muted">{{ c.name_en }}</span></td><td class="muted">{{ c.description }}{% if c.synonyms %}<br><em>{{ c.synonyms|join(', ') }}</em>{% endif %}</td></tr>{% endfor %}
-  </table>
+  </table></div>
   {% endfor %}
 </section>
 {% endif %}

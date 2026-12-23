@@ -7,14 +7,23 @@
 <script type="application/json" id="purpose_tags">[{% for u in purposes_menu %}{{ {"tag": u.tag, "label": _(u.label|string)}|tojson }}{% if not loop.last %},{% endif %}{% endfor %}]</script>
 <script type="application/json" id="plugin_exports">{{ plugin_exports|tojson }}</script>
 <script src="/static/paper-list.js?v={{ static_v }}"></script>
+{% if not request.state.remote %}
+<script src="/static/virtual-list.js?v={{ static_v }}"></script>
+{% if reading_resume %}<script type="application/json" id="reading-resume">{{ reading_resume|tojson }}</script>{% endif %}
+<script src="/static/reading-workspace.js?v={{ static_v }}"></script>
+{% endif %}
 <div class="split">
   <section class="list-pane" id="paper-list-pane">
     <div class="list-head">
-      <input type="search" id="q" value="{{ q|keep }}" placeholder="{{ _("搜索标题、作者、期刊、DOI") }}" autocomplete="off">
+      {% if not request.state.remote %}<button type="button" class="icon-btn library-sidebar-button" data-sidebar-switch title="{{ _('切换侧栏') }}" aria-label="{{ _('切换侧栏') }}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16M6 9h1m-1 3h1"/></svg>
+      </button>{% endif %}
+      <input type="search" id="q" value="{{ q|keep }}" placeholder="{{ _('搜索论文') }}"
+             aria-label="{{ _('搜索标题、作者、期刊、DOI') }}" title="{{ _('搜索标题、作者、期刊、DOI') }}" autocomplete="off">
       <select id="status_filter" title="{{ _("按状态筛选") }}">
         {% include "_library_options.html" %}
       </select>
-      <button type="button" class="icon-btn" id="export_btn" title="{{ _("导出参考文献（BibTeX / RIS）") }}">⇪</button>
+      <button type="button" class="icon-btn" id="export_btn" title="{{ _("导出参考文献（BibTeX / RIS）") }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 13v6a2 2 0 002 2h12a2 2 0 002-2v-6"/></svg></button>
     </div>
     {% if trash_expiring %}<div class="notice small">🗑 {{ trash_expiring|length }} {{ _("篇已删除的论文将在 3 天内从回收站永久删除：") }}{% for x in trash_expiring[:3] %}<a href="/?id={{ x.id }}&amp;status=ignored">{{ (x.title or '')[:40] }}</a>{% if not loop.last %}、{% endif %}{% endfor %}{% if trash_expiring|length > 3 %} …{% endif %} · <a href="/?status=ignored">{{ _("查看并恢复") }}</a></div>{% endif %}
     {% if bulk %}
@@ -41,13 +50,30 @@
     {% if current_collection or c == 'none' %}
     <div class="list-title">{{ icon('folder') if current_collection else icon('inbox') }}<span>{{ current_collection.name if current_collection else _('未分组') }}</span><i class="muted small"><span data-list-count>{{ list_total }}</span> {{ _("篇") }}{% if current_collection %} {{ _("· 导入的 PDF 会自动放进这个分组") }}{% endif %}</i></div>
     {% endif %}
+    {% if not request.state.remote %}
+    <div id="library-selection" hidden>
+      <span role="status"></span>
+      <button type="button" class="ghost-btn" data-study-open hidden>{{ _("多篇阅读") }}</button>
+      <button type="button" class="ghost-btn" data-clear-selection>{{ _("取消选择") }}</button>
+    </div>
+    {% endif %}
     <div class="library-list-scroll">
       {% if not c %}{% include "_today.html" %}{% endif %}
-      <div id="paper_list" data-selected="{{ selected or '' }}" data-c="{{ c }}">{% include "_paper_list.html" %}</div>
+      <div id="paper_list" data-total="{{ list_total }}" data-start="{{ list_start }}" data-selected="{{ selected or '' }}" data-c="{{ c }}">{% include "_paper_list.html" %}</div>
     </div>
+    {% if not request.state.remote %}
+    <form class="library-position" data-library-position hidden>
+      <span data-visible-range></span>
+      <input type="text" inputmode="numeric" pattern="[0-9]+" size="6" autocomplete="off" required
+             aria-label="{{ _('按当前顺序跳到第几篇论文') }}" title="{{ _('按当前顺序跳到第几篇论文') }}" placeholder="{{ _('序号') }}">
+      <button type="submit" class="icon-btn" title="{{ _('跳转') }}" aria-label="{{ _('跳转') }}">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 3v6H3m4-4L3 9l4 4"/></svg>
+      </button>
+    </form>
+    {% endif %}
   </section>
   {% if not request.state.remote %}<div class="desk-divider" data-resize-pane="papers" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="paper-list-pane" aria-label="{{ _('调整论文列表宽度') }}"></div>{% endif %}
-  <section class="detail-pane" id="detail">
+  <section class="detail-pane" id="detail" data-workspace="{{ workspace_key }}">
     {% if p is defined and p %}{% include "_paper_panel.html" %}
     {% else %}
     <div class="empty-state">

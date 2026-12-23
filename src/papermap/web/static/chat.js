@@ -227,7 +227,7 @@ window.pmSquadLive = (() => {
         + `<p>${t("回答会尽量标出页码，点页码会跳到 PDF 对应位置。讨论完点「结束讨论，总结到笔记」，你看过、改过之后才会写进笔记。")}</p></div>`;
     }
 
-    let modelsLoading = null, modelsLoadedAt = 0;
+    let modelsLoading = null, modelsLoadedAt = 0, savedChoice = null;
     function fillModels(rows, model, wantEffort) {
       const keys = rows.filter(m => m.ready).map(m => m.key);
       const pref = localStorage.getItem(MODEL_PREF);
@@ -244,15 +244,32 @@ window.pmSquadLive = (() => {
       const selected = models.find(m => m.key === sel.value);
       const retryAfter = selected?.efforts?.length ? 30000 : 3000;
       if (Date.now() - modelsLoadedAt < retryAfter) return Promise.resolve(true);
+      if (!modelsLoadedAt) {
+        sel.replaceChildren(new Option(t("正在读取模型列表…"), ""));
+        sel.disabled = true;
+      }
       modelsLoading = fetch(chatUrl("models"), { cache: "no-store" })
         .then(r => r.json()).then(j => {
-          if (!j?.ok || !Array.isArray(j.models)) return false;
-          // Read the current selection after the request: the user may have
-          // changed model or effort while the catalog was loading.
-          fillModels(j.models, sel.value, effSel.value);
+          if (!j?.ok || !Array.isArray(j.models) || !j.models.length) return false;
+          // Use the transcript's selection only on the first successful load.
+          // Later refreshes must preserve changes made during the request.
+          fillModels(j.models, savedChoice?.model ?? sel.value, savedChoice?.effort ?? effSel.value);
+          savedChoice = null;
           return true;
-        }).catch(() => false).finally(() => { modelsLoading = null; });
+        }).catch(() => false).finally(() => {
+          modelsLoading = null;
+          sel.disabled = false;
+          if (!modelsLoadedAt) sel.replaceChildren(new Option(t("重新加载模型"), ""));
+        });
       return modelsLoading;
+    }
+    function readyToAsk() {
+      if (modelsLoadedAt) return true;
+      // Keep the draft and require an explicit send. An empty selection would
+      // otherwise silently send the question to the default provider.
+      if (loaded) refreshModels();
+      say(t("正在读取模型列表…"));
+      return false;
     }
     function load() {
       if (loaded) return refreshModels();
@@ -260,30 +277,35 @@ window.pmSquadLive = (() => {
       return loading;
     }
     async function readChat() {
-      const j = await fetch(chatUrl()).then(r => r.json()).catch(() => null);
+      const j = await fetch(chatUrl("history")).then(r => r.json()).catch(() => null);
       if (!j || !j.ok) { log.textContent = t("读取对话失败"); return false; }
-      fillModels(j.models, j.model, j.effort || localStorage.getItem(MODEL_PREF + "_effort") || "");
+      savedChoice = { model: j.model, effort: j.effort || localStorage.getItem(MODEL_PREF + "_effort") || "" };
       log.innerHTML = ""; count = 0;
       if (!j.messages.length) empty(); else j.messages.filter(m => group || m.role !== "event").forEach(bubble);
       group?.load(j);
       showArchive(j.archive || []);
       scroll();
       loaded = true;
+      refreshModels();
       return true;
     }
     sel.addEventListener("change", () => { try { localStorage.setItem(MODEL_PREF, sel.value); } catch (e) { /* private mode */ } fillEfforts(effSel.value); });
     sel.addEventListener("focus", () => { if (loaded) refreshModels(); });
     effSel.addEventListener("change", () => { try { localStorage.setItem(MODEL_PREF + "_effort", effSel.value); } catch (e) { /* private mode */ } });
 
-    async function send() {
-      const attachment = figure, text = input.value.trim();
+    async function send(forced = false) {
+      const attachment = figure, text = input.value.trim(), selectedQuote = quote;
       if (!text && !quote && !attachment) return;
       if (!loaded && !(await load())) return;
-      if (attachment !== figure || text !== input.value.trim() || box.classList.contains("chat-busy")) return;
+      // The command palette opens the drawer and submits in the same event.
+      // Preserve that explicit action only while the original input is visible.
+      if (forced && !modelsLoadedAt && !(await refreshModels())) { say(t("模型列表加载失败。")); return; }
+      if (forced && (!box.isConnected || box.closest("[hidden]"))) return;
+      if (attachment !== figure || selectedQuote !== quote || text !== input.value.trim() || box.classList.contains("chat-busy")) return;
+      if (!readyToAsk()) return;
       if (group?.active() && !attachment) { if (text || quote) askGroup(text); return; }  // cut in while the members talk
       if (pending) return;
       if (squadOn()) { squadAsk(text); return; }
-      const forced = forceOperator; forceOperator = false;
       if (!attachment && !quote && window.pmAssistant && (forced || window.pmAssistant.looksLikeCommand(text) && !text.includes("@"))) {
         if (await operate(text, forced)) return;
       }
@@ -343,7 +365,8 @@ window.pmSquadLive = (() => {
     function ui_started() { log.querySelector(".chat-empty")?.remove(); }
     const group = isPage || !window.pmPaperGroup ? null : window.pmPaperGroup({
       box, log, input, say, follower, bubble, putBack, url: `${base}/group`, started: ui_started,
-      post: body => post(`${base}/group`, body), choice: () => ({ model: sel.value, effort: effort() }), quote: () => quote, clearQuote: () => setQuote(null),
+      post: body => post(`${base}/group`, body), choice: () => ({ model: sel.value, effort: effort() }), readyToAsk,
+      quote: () => quote, clearQuote: () => setQuote(null),
       changed: on => { if (on) setPending({ group: true }); else if (pending?.group) setPending(null); sendFace(); },
     });
     // while members talk the button stops them, and sends as soon as something is written
@@ -356,7 +379,6 @@ window.pmSquadLive = (() => {
     input.addEventListener("input", sendFace);
 
     // ---- the AI that operates PaperMap: an instruction becomes look-ups, a navigation and/or an operation sheet
-    let forceOperator = false;
     async function operate(text, forced) {
       if (!count && log.querySelector(".chat-empty")) log.innerHTML = "";
       const u = bubble({ role: "user", content: text });
@@ -379,7 +401,7 @@ window.pmSquadLive = (() => {
       if (j.navigate && j.reply.open) A.go(j.reply.open, isPage);
       return true;
     }
-    box._pmOperate = text => { forceOperator = true; input.value = text; send(); };
+    box._pmOperate = text => { input.value = text; send(true); };
     const savedBox = box.querySelector("[data-chat-saved]");
     async function loadSaved() {
       if (!savedBox) return;
@@ -581,6 +603,7 @@ window.pmSquadLive = (() => {
 
     box.querySelector("[data-chat-end]").addEventListener("click", async () => {
       if (!count) { say(t("还没有讨论内容")); return; }
+      if (!readyToAsk()) return;
       const btn = box.querySelector("[data-chat-end]"); btn.disabled = true; btn.textContent = t("正在总结并结束…");
       const j = await post(`${base}/summary`, { model: sel.value, effort: effort(), ...extra() });
       btn.disabled = false; btn.textContent = t("结束讨论");
@@ -736,6 +759,11 @@ window.pmSquadLive = (() => {
       }
       place();
       window.addEventListener("resize", () => place());
+      // Moving the floating button can uncover a draggable link or image at the
+      // original pointer location. Keep native drag and drop out of this gesture.
+      fab.addEventListener("mousedown", event => {
+        if (event.button === 0) event.preventDefault();
+      });
       fab.addEventListener("pointerdown", event => {
         if (event.button !== 0 || !event.isPrimary) return;
         const rect = fab.getBoundingClientRect();

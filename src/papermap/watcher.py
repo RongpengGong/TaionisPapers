@@ -19,20 +19,22 @@ from .pipeline import Pipeline, is_candidate_file
 log = logging.getLogger(__name__)
 
 
-def iter_inbox_pdfs(config: Config) -> Iterator[Path]:
+def iter_inbox_pdfs(config: Config, *, inboxes: list[Path] | None = None,
+                    stop: threading.Event | None = None) -> Iterator[Path]:
     """Recursively yield candidate PDFs in all inbox folders (startup scan)."""
     excluded = {d.lower() for d in config.exclude_dir_names}
-    for inbox in config.inbox_dirs:
-        try:
-            os.listdir(inbox)
-        except OSError:
-            continue
-        if not inbox.is_dir():
-            log.warning("Inbox folder does not exist: %s", inbox)
-            continue
+    for inbox in config.inbox_dirs if inboxes is None else inboxes:
+        if stop is not None and stop.is_set():
+            return
+        # os.walk already ignores unreadable directories. The desktop has
+        # checked access once and passes only the folders that were granted.
         for root, dirs, files in os.walk(inbox):
+            if stop is not None and stop.is_set():
+                return
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in excluded)
-            for name in sorted(files):
+            for name in sorted(f for f in files if f.lower().endswith(".pdf")):
+                if stop is not None and stop.is_set():
+                    return
                 p = Path(root) / name
                 if is_candidate_file(p, config):
                     yield p
@@ -114,9 +116,12 @@ class Watcher:
         self._worker = threading.Thread(target=self._work, name="papermap-worker", daemon=True)
         self._queued: set[str] = set()
         self._qlock = threading.Lock()
+        self._lifecycle = threading.Lock()
+        self._stopped = threading.Event()
+        self._observing = False
 
     def _enqueue(self, path: Path) -> None:
-        if not is_candidate_file(path, self.config):
+        if self._stopped.is_set() or not is_candidate_file(path, self.config):
             return
         key = str(path)
         with self._qlock:
@@ -132,7 +137,7 @@ class Watcher:
     def _work(self) -> None:
         while True:
             path = self.queue.get()
-            if path is None:
+            if path is None or self._stopped.is_set():
                 break
             with self._qlock:
                 self._queued.discard(str(path))
@@ -140,44 +145,74 @@ class Watcher:
             log.info("%s -> %s", path.name, outcome)
 
     def start(self) -> None:
+        if self._stopped.is_set():
+            return
         handler = _Handler(self._on_event)
         self.denied: list[Path] = []
+        accessible = []
         for inbox in self.config.inbox_dirs:
+            if self._stopped.is_set():
+                return
             # Touch the folder first with a plain listdir: on macOS this is where a
             # privacy prompt (Documents/Downloads/Desktop) waits for the user, and
             # listdir does it without holding Python's global lock. watchdog's
             # FSEvents module would block every thread of the app instead.
             try:
                 os.listdir(inbox)
+                if self._stopped.is_set():
+                    return
             except FileNotFoundError:
+                if self._stopped.is_set():
+                    return
                 self.pipeline.registry.log("warning", f"Inbox folder does not exist: {inbox}")
                 continue
             except PermissionError:
+                if self._stopped.is_set():
+                    return
                 self.denied.append(inbox)
                 self.pipeline.registry.log(
                     "error", f"No permission to read {inbox}. On macOS allow it in System Settings → Privacy & "
                     "Security → Files and Folders → Taionis Papers (文件与文件夹), then restart Taionis Papers.")
                 continue
             self.observer.schedule(handler, str(inbox), recursive=True)
+            accessible.append(inbox)
             log.info("Watching %s", inbox)
-        self.observer.start()
-        self.debouncer.start()
-        self._worker.start()
+        if self._stopped.is_set():
+            return
+        # Never hold the lifecycle lock across OS permissions or watchdog
+        # startup. Whichever side observes both start and stop owns cleanup.
+        try:
+            self.observer.start()
+        except Exception:
+            self.observer.stop()  # an earlier emitter may already be running
+            raise
+        with self._lifecycle:
+            if self._stopped.is_set():
+                self._stop_observer()
+                return
+            self._observing = True
+            self.pipeline.hold = True
+            self.debouncer.start()
+            self._worker.start()
         # Startup catch-up scan (files added while we were not running). Papers
         # are only registered first; if many are new, the LLM step waits for
         # the user to confirm the cost estimate on the web page.
-        self.pipeline.hold = True
-        for p in iter_inbox_pdfs(self.config):
+        for p in iter_inbox_pdfs(self.config, inboxes=accessible, stop=self._stopped):
             self._enqueue(p)
-        threading.Thread(target=self._pending_after_scan, daemon=True).start()
+        if not self._stopped.is_set():
+            threading.Thread(target=self._pending_after_scan, daemon=True).start()
 
     def _pending_after_scan(self) -> None:
         while not self.queue.empty():
-            time.sleep(1)
+            if self._stopped.wait(1):
+                return
         with self.pipeline._lock:  # wait for the file being processed
-            pass
+            if self._stopped.is_set():
+                return
         threshold = int(self.config.raw.get("bulk_confirm_threshold", 5))
         n = self.pipeline.pending_count()
+        if self._stopped.is_set():
+            return
         if n >= threshold:
             est = self.pipeline.estimate(n)
             self.pipeline.registry.log(
@@ -188,8 +223,17 @@ class Watcher:
         self.pipeline.hold = False
         self.pipeline.process_pending()
 
-    def stop(self) -> None:
-        self.debouncer.stop()
+    def _stop_observer(self) -> None:
         self.observer.stop()
         self.observer.join(timeout=5)
+
+    def stop(self) -> None:
+        with self._lifecycle:
+            if self._stopped.is_set():
+                return
+            self._stopped.set()
+            if not self._observing:
+                return
+        self.debouncer.stop()
         self.queue.put(None)
+        self._stop_observer()

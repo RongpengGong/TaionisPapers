@@ -48,7 +48,7 @@
 </div>
 {% if view == 'datasets' %}
 <p class="muted small">{{ total }} {{ _("个数据集") }} · {{ shared }} {{ _("个被不止一篇论文提到") }}{% if kind or role or scope or q %} · <a href="/resources?view=datasets">{{ _("清除筛选") }}</a>{% endif %}</p>
-<table class="res-table ds-table">
+<div class="pm-table-scroll"><table class="res-table ds-table">
   <tr><th>{{ _("登录号 / 链接") }}</th><th>{{ _("来源") }}</th><th>{{ _("论文") }}</th></tr>
   {% for d in datasets %}{% set n = d.papers|map(attribute='paper_id')|unique|list|length %}
   <tr class="{{ 'ds-shared' if n > 1 }}">
@@ -59,12 +59,12 @@
       <a class="small" href="/reader/{{ r.paper_id }}?page={{ (r.page or 0) + 1 }}&q={{ r.accession|urlencode }}">p.{{ (r.page or 0) + 1 }}</a></li>{% endfor %}</ul></td>
   </tr>
   {% else %}<tr><td colspan="3" class="muted">{{ _("没有找到。新论文处理完后会自动提取；已有论文在启动时后台补齐。") }}</td></tr>{% endfor %}
-</table>
+</table></div>
 {% if total > limit %}<p class="muted small res-more">{{ _("先显示前") }} {{ limit }} {{ _("条") }} · <a href="{{ qs({'limit': limit + 600}) }}">{{ _("再显示一些") }}</a> · <a href="{{ qs({'limit': 100000}) }}">{{ _("全部显示") }}（{{ total }}）</a>{% endif %}
 <p class="muted small">{{ _("同一数据集被多篇论文使用时，它们的结论可能不是独立验证。在证据笔记的「证据对照」里可以逐对记录样本是否重叠。") }}</p>
 {% else %}
 <p class="muted small">{{ total }} {{ _("条") }}{% if kind or role or scope or q %} · <a href="/resources">{{ _("清除筛选") }}</a>{% endif %}</p>
-<table class="res-table">
+<div class="pm-table-scroll"><table class="res-table">
   <tr><th>{{ _("论文") }}</th><th>{{ _("题目") }}</th><th>{{ _("来源") }}</th><th>{{ _("登录号 / 链接") }}</th><th>{{ _("用途") }}</th><th>{{ _("上下文") }}</th></tr>
   {% for r in items %}
   <tr>
@@ -78,7 +78,7 @@
   {% else %}
   <tr><td colspan="6" class="muted">{{ _("没有找到。新论文处理完后会自动提取；已有论文在启动时后台补齐。") }}</td></tr>
   {% endfor %}
-</table>
+</table></div>
 {% if total > limit %}<p class="muted small res-more">{{ _("先显示前") }} {{ limit }} {{ _("条") }} · <a href="{{ qs({'limit': limit + 600}) }}">{{ _("再显示一些") }}</a> · <a href="{{ qs({'limit': 100000}) }}">{{ _("全部显示") }}（{{ total }}）</a>{% endif %}
 {% endif %}
 {% endblock %}

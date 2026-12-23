@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS squad_tasks (
     result_json TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     UNIQUE (run_id, key)
 );
+CREATE TABLE IF NOT EXISTS squad_checkpoints (
+    run_id INTEGER NOT NULL, task_key TEXT NOT NULL, step INTEGER NOT NULL,
+    payload TEXT NOT NULL, saved_at TEXT NOT NULL, PRIMARY KEY(run_id,task_key),
+    FOREIGN KEY(run_id,task_key) REFERENCES squad_tasks(run_id,key) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS squad_clear_checkpoint AFTER UPDATE OF status ON squad_tasks
+WHEN NEW.status IN ('done','cancelled','error')
+BEGIN DELETE FROM squad_checkpoints WHERE run_id=NEW.run_id AND task_key=NEW.key; END;
 CREATE TABLE IF NOT EXISTS squad_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id INTEGER NOT NULL REFERENCES squad_runs(id) ON DELETE CASCADE,
@@ -34,6 +42,8 @@ CREATE TABLE IF NOT EXISTS squad_events (
     data_json TEXT NOT NULL DEFAULT '', delivered INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_squad_events_run ON squad_events(run_id, id);
+CREATE INDEX IF NOT EXISTS idx_squad_runs_active ON squad_runs(status) WHERE status IN ('queued','running','stopping');
+CREATE INDEX IF NOT EXISTS idx_squad_runs_updated ON squad_runs(updated_at);
 CREATE TABLE IF NOT EXISTS squad_proposals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id INTEGER NOT NULL REFERENCES squad_runs(id) ON DELETE CASCADE,
@@ -56,21 +66,15 @@ ACTIVE = ("queued", "running", "stopping")
 # call is for (plan / review / think / write); thought: the member's latest one-line intent
 MIGRATIONS = {"squad_runs": {"usage_json": "TEXT NOT NULL DEFAULT '{}'", "started_at": "TEXT NOT NULL DEFAULT ''",
                              "lead_since": "TEXT NOT NULL DEFAULT ''", "lead_busy": "TEXT NOT NULL DEFAULT ''",
-                             "lead_model": "TEXT NOT NULL DEFAULT ''"},
+                             "lead_model": "TEXT NOT NULL DEFAULT ''",
+                             "deleted": "TEXT NOT NULL DEFAULT ''"},  # when it was moved to "recently deleted"
               "squad_tasks": {"model": "TEXT NOT NULL DEFAULT ''", "busy_since": "TEXT NOT NULL DEFAULT ''",
                               "busy": "TEXT NOT NULL DEFAULT ''", "thought": "TEXT NOT NULL DEFAULT ''",
                               "max_steps": "INTEGER NOT NULL DEFAULT 0", "finished_at": "TEXT NOT NULL DEFAULT ''"}}
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        for table, cols in MIGRATIONS.items():
-            have = {r[1] for r in registry.conn.execute(f"PRAGMA table_info({table})")}
-            for col, decl in cols.items():
-                if col not in have:
-                    registry.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
-        registry.conn.commit()
+    registry.ensure_schema(SCHEMA, MIGRATIONS)
 
 
 def create_run(registry: Registry, template: str, title: str, goal: str, params: dict, cap_usd: float,
@@ -95,13 +99,13 @@ def get_run(registry: Registry, run_id: int) -> dict | None:
     return d
 
 
-def runs(registry: Registry, limit: int = 100) -> list[dict]:
+def runs(registry: Registry, limit: int = 100, deleted: bool = False) -> list[dict]:
     ensure_schema(registry)
     rows = registry.query(
         "SELECT r.*, (SELECT count(*) FROM squad_proposals p WHERE p.run_id=r.id AND p.status='pending') AS pending, "
         "(SELECT count(*) FROM squad_tasks t WHERE t.run_id=r.id) AS n_tasks, "
         "(SELECT count(*) FROM squad_tasks t WHERE t.run_id=r.id AND t.status IN ('done','error','cancelled')) AS n_done "
-        "FROM squad_runs r ORDER BY r.id DESC LIMIT ?", (limit,))
+        f"FROM squad_runs r WHERE r.deleted{'!=' if deleted else '='}'' ORDER BY r.id DESC LIMIT ?", (limit,))
     return [dict(r) for r in rows]
 
 
@@ -226,7 +230,8 @@ def proposals(registry: Registry, run_id: int | None = None, status: str | None 
 
 def pending_count(registry: Registry) -> int:
     ensure_schema(registry)
-    r = registry.one("SELECT count(*) AS n FROM squad_proposals WHERE status='pending'")
+    r = registry.one("SELECT count(*) AS n FROM squad_proposals WHERE status='pending' "
+                     "AND run_id IN (SELECT id FROM squad_runs WHERE deleted='')")
     return int(r["n"]) if r else 0
 
 
@@ -280,3 +285,30 @@ def scorecards(registry: Registry, days: int = 14) -> list[dict]:
         c["rejected"] += v.get("rejected", 0)
         c["pending"] += v.get("pending", 0)
     return sorted(out.values(), key=lambda c: (c["role"], -c["tasks"]))
+
+
+def resume_point(registry, run_id, key):
+    """Stored separately from task results. Never returned to the polling client or paired devices."""
+    row = registry.one("SELECT step,payload FROM squad_checkpoints WHERE run_id=? AND task_key=?", (run_id, key))
+    if not row:
+        return 0, [], ""
+    data = json.loads(row["payload"])
+    return row["step"], data["history"], data["jot"]
+
+
+def save_point(registry, run_id, key, step, history, jot):
+    payload = json.dumps({"history": history, "jot": jot}, ensure_ascii=False)
+    registry.execute("""INSERT INTO squad_checkpoints(run_id,task_key,step,payload,saved_at)
+        SELECT run_id,key,?,?,? FROM squad_tasks WHERE run_id=? AND key=? AND status='running'
+        ON CONFLICT(run_id,task_key) DO UPDATE SET step=excluded.step,payload=excluded.payload,saved_at=excluded.saved_at
+        WHERE excluded.step>=squad_checkpoints.step""", (step, payload, now_iso(), run_id, key))
+
+
+def instructions(registry, run_id, key):
+    """Messages are durable in the timeline, including deliveries just before a process died."""
+    with registry.transaction() as con:
+        con.execute("""UPDATE squad_events SET delivered=1 WHERE run_id=? AND task_key=? AND kind='user'
+            AND delivered=0""", (run_id, key))
+        rows = con.execute("""SELECT text FROM squad_events WHERE run_id=? AND task_key=? AND kind='user'
+            ORDER BY id DESC LIMIT 20""", (run_id, key)).fetchall()
+    return [r["text"] for r in reversed(rows)]

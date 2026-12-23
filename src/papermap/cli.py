@@ -122,6 +122,9 @@ def _load(args: argparse.Namespace):
     except Exception:  # noqa: BLE001 - never block startup on the migration
         logging.getLogger(__name__).exception("library migration failed")
     if getattr(args, "func", None) in (cmd_run, cmd_serve, cmd_app):
+        from . import pdf_tasks
+
+        pdf_tasks.enable()
         threading.Thread(target=pipe.background_maintenance, name="maintenance", daemon=True).start()
         from . import backup
 
@@ -225,7 +228,8 @@ def cmd_app(args: argparse.Namespace) -> int:
     """Desktop-app mode (double-click / login item): create a default config on
     first use, run the watcher + web UI, show a menu-bar/tray icon, and open
     the browser unless --background."""
-    path = Path(args.config).expanduser() if args.config else cfgmod.default_config_path()
+    from .library_switch import selected
+    path = selected(Path(args.config).expanduser().resolve()) if args.config else cfgmod.default_config_path()
     first_run = not path.exists()
     if first_run:
         home = path.parent
@@ -235,6 +239,12 @@ def cmd_app(args: argparse.Namespace) -> int:
         (home / "inbox").mkdir(parents=True, exist_ok=True)
         print(f"Created {path}")
     cfg = cfgmod.load(path)
+    from . import desktop_service
+
+    args.config = str(path)
+    start_page = "/settings?welcome=1" if first_run else "/"
+    if desktop_service.connected():
+        return desktop_service.run(args, cfg, start_page)
     if _already_running(cfg):
         if not getattr(args, "background", False):
             import httpx
@@ -249,14 +259,11 @@ def cmd_app(args: argparse.Namespace) -> int:
                 open_url(_web_url(cfg))
         print("Taionis Papers is already running.")
         return 0
-    args.config = str(path)
-    start_page = "/settings?welcome=1" if first_run else "/"
 
     from . import desktop, tray
 
     if not getattr(args, "no_window", False) and desktop.available():
         cfg, reg, pipe = _load(args)
-        pipe.migrate_library()
         return desktop.run(cfg, reg, pipe, background=getattr(args, "background", False), start_page=start_page)
 
     if getattr(args, "no_tray", False) or not tray.available():
@@ -598,6 +605,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", help=f"config.yaml path (default: ${cfgmod.CONFIG_ENV} or ~/PaperMap/config.yaml)")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--check-native", action="store_true", help="test the Rust core on a temporary in-memory database")
+    ap.add_argument("--check-sources", action="store_true", help="check literature sources with fixed public queries")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("init", help="interactively create a config file").set_defaults(func=cmd_init)
     p = sub.add_parser("scan", help="scan inbox folders once and process new PDFs")
@@ -663,6 +672,41 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)
+    if args.check_sources:
+        import json
+        from concurrent.futures import ThreadPoolExecutor
+
+        from . import source_health
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(source_health.probe, source_health.SOURCES))
+        print(json.dumps({"version": __version__, "checks": results}))
+        return 0 if all(row["ok"] for row in results) else 1
+    if args.check_native:
+        from . import native_core, ranking
+        from .matcher import ascii_pairs, engine, han_tokens, snippet_finder
+
+        name = engine()
+        indexer = "Rust" if han_tokens("单细胞") == "单 细 单细 胞 细胞" else "Python"
+        pairs = "Rust" if ascii_pairs("H2") == bytes(40) + b"\x01" else "Python"
+        find = snippet_finder(["细胞"], 1)
+        preview = "Rust" if find and find("原始细胞核".encode()) == (3, 12) else "Python"
+        print(f"Taionis Papers {__version__} matching engine: {name}")
+        print(f"Taionis Papers {__version__} Han indexing engine: {indexer}")
+        print(f"Taionis Papers {__version__} alphanumeric indexing engine: {pairs}")
+        print(f"Taionis Papers {__version__} search preview engine: {preview}")
+        print(f"Taionis Papers {__version__} relevance ranking engine: {'Rust + FTS5' if ranking.available() else 'SQLite'}")
+        core = native_core.self_test()
+        print(f"Taionis Papers {__version__} database, queue and search planner: {'Rust' if core else 'Python'}")
+        print(f"Taionis Papers {__version__} mixed queries and paper ordering: {'Rust' if core else 'Python'}")
+        print(f"Taionis Papers {__version__} multi-paper search and evidence ranking: {'Rust' if core else 'Python'}")
+        reader = native_core.reader_self_test()
+        print(f"Taionis Papers {__version__} PDF geometry and image cache: {'Rust' if reader else 'Python'}")
+        discovery = native_core.discovery_self_test()
+        print(f"Taionis Papers {__version__} discovery index and scoring: {'Rust' if discovery else 'Python'}")
+        references = native_core.reference_self_test()
+        print(f"Taionis Papers {__version__} reference title matching: {'Rust' if references else 'Python'}")
+        return 0 if core and reader and discovery and references and name == indexer == pairs == preview == "Rust" else 1
     if args.cmd is None:  # plain `papermap` / double-clicked executable
         args.func = cmd_app
         args.background = False

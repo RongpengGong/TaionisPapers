@@ -1,0 +1,40 @@
+.status-page { container:status / inline-size; }
+.status-row .status-detail,.space-sizes { font-variant-numeric:tabular-nums; }
+.space-toggle::after { content:""; width:6px; height:6px; margin:-3px 1px 0 8px; border:solid currentColor;
+  border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+.space-toggle[aria-expanded=true]::after { margin-top:3px; transform:rotate(225deg); }
+.space-info { padding:15px 20px; margin:0 0 10px; border:1px solid var(--desk-line);
+  background:color-mix(in srgb,var(--card) 76%, transparent); border-radius:14px; }
+.space-bar { display:flex; background:var(--line); height:9px; border-radius:5px; overflow:hidden; }
+.space-pdf { background:var(--accent); }
+.space-translations { background:#259b84; }
+.space-writing { background:#9770ce; }
+.space-other { background:var(--muted); }
+.space-sizes { margin:12px 0 0; display:grid; grid-template-columns:minmax(0,1fr) max-content; gap:8px 12px; font-size:13px; }
+.space-sizes dt { display:flex; align-items:center; gap:8px; line-height:1.55; overflow-wrap:anywhere; }
+.space-sizes i { width:9px; height:9px; border-radius:50%; flex:none; }
+.space-sizes span { color:var(--muted); }
+.space-sizes dd { display:flex; align-items:center; justify-content:end; margin:0; font-weight:550; }
+.space-more { border-top:1px solid var(--line); margin-top:14px; padding-top:12px; }
+.space-more h3 { font-size:13px; margin:0; }
+.space-info p { margin:10px 0 0; }
+@container status (max-width:620px) {
+  .status-row { display:grid; grid-template-columns:10px minmax(0,1fr) auto; gap:5px 10px; }
+  .status-row .status-label { width:auto; overflow-wrap:anywhere; }
+  .status-row .status-detail { grid-area:2/2/3/4; }
+  .status-row .ghost-btn { grid-area:1/3; }
+  .status-hero { flex-wrap:wrap; }
+  .space-info { padding:12px; }
+  .space-sizes { font-size:12px; gap:8px; }
+  .space-sizes dt { flex-wrap:wrap; gap:4px; }
+}
+@container status (max-width:350px) {
+  .status-row { grid-template-columns:10px minmax(0,1fr); }
+  .status-row .status-detail { grid-area:2/2; }
+  .status-row .ghost-btn { grid-area:3/2; height:auto; min-height:26px; width:fit-content;
+    max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+  .space-toggle::after { flex:none; }
+  .space-sizes { grid-template-columns:minmax(0,1fr); gap:3px; }
+  .space-sizes dd { justify-content:start; margin-bottom:5px; }
+  .space-more h3,.space-info p,.status-hero { overflow-wrap:anywhere; }
+}

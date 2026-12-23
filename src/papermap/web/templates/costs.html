@@ -13,18 +13,18 @@
 </div>
 
 <h3>{{ _("本月按用途") }}</h3>
-<table><tr><th>{{ _("用途") }}</th><th>{{ _("次数") }}</th><th>{{ _("输入 token") }}</th><th>{{ _("输出 token") }}</th><th>{{ _("费用") }}</th></tr>
+<div class="pm-table-scroll"><table><tr><th>{{ _("用途") }}</th><th>{{ _("次数") }}</th><th>{{ _("输入 token") }}</th><th>{{ _("输出 token") }}</th><th>{{ _("费用") }}</th></tr>
 {% set names = {'extract':_('论文卡片'),'classify':_('分类'),'handbook':_('学习手册'),'consolidate':_('学科整合'),'translate':_('翻译'),'update':_('更新卡（改变了什么）'),'questions':_('提议研究问题'),'qa':_('向文献库提问'),'evidence_find':_('查找证据原句')} %}
 {% for r in by_purpose %}<tr><td>{{ names.get(r.purpose, r.purpose) }}{% if r.failed %} <span class="muted">（{{ r.failed }} {{ _("次输出无效后重试）") }}</span>{% endif %}</td><td>{{ r.n }}</td><td>{{ "{:,}".format(r.pin or 0) }}</td><td>{{ "{:,}".format(r.pout or 0) }}</td><td>${{ "%.4f"|format(r.cost or 0) }}</td></tr>
 {% else %}<tr><td colspan="5" class="muted">{{ _("本月还没有调用。") }}</td></tr>{% endfor %}
-</table>
+</table></div>
 
 {% if plan_usage %}
 <h3>{{ _("本月包月套餐用量") }}</h3>
 <p class="muted small">{{ _("不计入上面的费用和每月预算；token 数便于你对照套餐额度。") }}</p>
-<table><tr><th>{{ _("模型") }}</th><th>{{ _("次数") }}</th><th>{{ _("输入 token") }}</th><th>{{ _("输出 token") }}</th><th>{{ _("最近一次") }}</th></tr>
+<div class="pm-table-scroll"><table><tr><th>{{ _("模型") }}</th><th>{{ _("次数") }}</th><th>{{ _("输入 token") }}</th><th>{{ _("输出 token") }}</th><th>{{ _("最近一次") }}</th></tr>
 {% for r in plan_usage %}<tr><td>{{ r.model }}{% if r.failed %} <span class="muted">（{{ r.failed }} {{ _("次输出无效）") }}</span>{% endif %}</td><td>{{ r.n }}</td><td>{{ "{:,}".format(r.pin or 0) }}</td><td>{{ "{:,}".format(r.pout or 0) }}</td><td class="muted">{{ r.last[:16].replace('T',' ') }}</td></tr>{% endfor %}
-</table>
+</table></div>
 {% endif %}
 
 <h3>{{ _("最近 30 天") }}</h3>
@@ -34,12 +34,12 @@
 </div>
 
 <h3>{{ _("按月") }}</h3>
-<table><tr><th>{{ _("月份") }}</th><th>{{ _("次数") }}</th><th>{{ _("输入 token") }}</th><th>{{ _("输出 token") }}</th><th>{{ _("费用") }}</th></tr>
+<div class="pm-table-scroll"><table><tr><th>{{ _("月份") }}</th><th>{{ _("次数") }}</th><th>{{ _("输入 token") }}</th><th>{{ _("输出 token") }}</th><th>{{ _("费用") }}</th></tr>
 {% for r in by_month %}<tr><td>{{ r.month }}</td><td>{{ r.n }}</td><td>{{ "{:,}".format(r.pin or 0) }}</td><td>{{ "{:,}".format(r.pout or 0) }}</td><td>${{ "%.4f"|format(r.cost or 0) }}</td></tr>{% endfor %}
-</table>
+</table></div>
 
 <h3>{{ _("最近调用") }}</h3>
-<table><tr><th>{{ _("时间") }}</th><th>{{ _("用途") }}</th><th>{{ _("模型") }}</th><th>token</th><th>{{ _("费用") }}</th><th>{{ _("论文") }}</th></tr>
+<div class="pm-table-scroll"><table><tr><th>{{ _("时间") }}</th><th>{{ _("用途") }}</th><th>{{ _("模型") }}</th><th>token</th><th>{{ _("费用") }}</th><th>{{ _("论文") }}</th></tr>
 {% for r in recent %}<tr><td class="muted">{{ r.created_at[:16].replace('T',' ') }}</td><td>{{ names.get(r.purpose, r.purpose) }}{% if not r.ok %} ✗{% endif %}</td><td>{{ r.model }}</td><td>{{ "{:,}".format(r.prompt_tokens) }} + {{ "{:,}".format(r.completion_tokens) }}</td><td>{% if r.billing == 'subscription' %}<span class="muted">{{ _("包月") }}</span>{% elif r.billing == 'external' %}<span class="muted">{{ _("服务商结算") }}</span>{% else %}${{ "%.5f"|format(r.cost_usd or 0) }}{% endif %}</td><td>{% if r.paper_id %}<a href="/paper/{{ r.paper_id }}">{{ (r.title or '')[:50] }}</a>{% endif %}</td></tr>{% endfor %}
-</table>
+</table></div>
 {% endblock %}

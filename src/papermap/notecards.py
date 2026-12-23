@@ -131,6 +131,15 @@ def serialize(header: str, cards: list[dict]) -> str:
     return "\n\n".join(out) + "\n"
 
 
+def ensure_file(path: Path, title: str, language: str, body: str = "") -> None:
+    """Create the initial header under the same lock as the first manual edit."""
+    with _LOCK:
+        if path.exists():
+            return
+        cards = [{"id": new_id(), "created": now(), "draft": False, "body": body.strip()}] if written(body) else []
+        atomic_write(path, serialize(header_for(title, language), cards))
+
+
 def load(path: Path) -> tuple[str, list[dict]]:
     if not path.exists():
         return "", []
@@ -383,18 +392,22 @@ def _snippet(text: str, terms: list[str], width: int = 90) -> str:
 
 
 def search_jots(knowledge_dir: Path, terms: list[str], *, any_term: bool = False, limit: int = 50,
-                include_drafts: bool = True) -> list[dict]:
+                include_drafts: bool = True, linked_to: set[str] | None = None) -> list[dict]:
     """Jots whose text has all ``terms`` (any of them with ``any_term``), most matches first.
 
     Jots are small files and few, so they are read directly rather than kept in the paper index.
     Each hit: the jot plus ``snippet`` and ``score`` (number of term occurrences).
     """
+    from . import notelinks
+
     terms = [t for t in (x.strip() for x in terms) if t]
     if not terms:
         return []
     out = []
     for j in list_jots(knowledge_dir):
         if j["draft"] and not include_drafts:
+            continue
+        if linked_to is not None and not notelinks.links_to(j["body"], linked_to):
             continue
         low = j["body"].lower()
         counts = [low.count(t.lower()) for t in terms]

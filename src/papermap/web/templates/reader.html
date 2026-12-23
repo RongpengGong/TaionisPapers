@@ -36,6 +36,16 @@
     <div class="rs-body" data-rs-body="toc"><div id="toc"><p class="muted small pad">{{ _("读取中…") }}</p></div></div>
     <div class="rs-body" data-rs-body="search" hidden>
       <input type="search" id="search_q" placeholder="{{ _("在全文中搜索（回车）") }}">
+      <div id="search_nav" class="find-nav" hidden>
+        <span id="search_count" role="status" aria-live="polite"></span>
+        <button type="button" id="search_prev" title="{{ _("上一处匹配") }} (⇧ Enter)" aria-label="{{ _("上一处匹配") }}">↑</button>
+        <button type="button" id="search_next" title="{{ _("下一处匹配") }} (Enter)" aria-label="{{ _("下一处匹配") }}">↓</button>
+      </div>
+      <div id="search_range" class="find-nav" hidden>
+        <button type="button" id="search_back" title="{{ _("上一组结果") }}" aria-label="{{ _("上一组结果") }}">‹</button>
+        <span id="search_window"></span>
+        <button type="button" id="search_more" title="{{ _("下一组结果") }}" aria-label="{{ _("下一组结果") }}">›</button>
+      </div>
       <div id="search_results"></div>
     </div>
     <div class="rs-body" data-rs-body="ann" hidden><div id="ann_list"></div></div>

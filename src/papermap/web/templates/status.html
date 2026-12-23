@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ _("状态检查 - Taionis Papers") }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/status.css?v={{ static_v }}">{% endblock %}
 {% block content %}
 <div class="status-page">
   <h1>{{ _("状态检查") }}</h1>
@@ -16,13 +17,20 @@
       <span class="status-dot"></span>
       <span class="status-label">{{ c.label }}</span>
       <span class="status-detail">{{ c.detail }}</span>
+      {% if c.storage and not request.state.remote %}
+      <button class="ghost-btn space-toggle" id="space-toggle" aria-expanded="false" aria-controls="space-info" type="button">{{ _("空间明细") }}</button>
+      {% endif %}
       {% if c.fix %}<button type="button" class="ghost-btn" data-fix="{{ c.fix }}">{{ _("修复") }}</button>{% endif %}
       {% if c.link %}<a class="ghost-btn" href="{{ c.link }}">{{ _("查看") }}</a>{% endif %}
     </div>
+    {% if c.storage and not request.state.remote %}
+      {% with usage=c.storage %}{% include "_storage.html" %}{% endwith %}
+    {% endif %}
     {% endfor %}
   </section>
   {% endfor %}
 </div>
+<script src="/static/status-storage.js?v={{ static_v }}"></script>
 <script>
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-fix]");

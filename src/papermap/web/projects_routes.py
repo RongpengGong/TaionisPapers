@@ -29,8 +29,8 @@ def mount_projects(app, config, registry, render, json_body, md_html):
                       archived=bool(archived))
 
     @app.get("/project/{pid}", response_class=HTMLResponse)
-    def project_page(request: Request, pid: int):
-        ov = projects.overview(config, registry, pid)
+    def project_page(request: Request, pid: int, page: int = 1):
+        ov = projects.overview(config, registry, pid, page=page)
         if ov is None:
             raise HTTPException(404)
         linked_q = {q["id"] for q in ov["questions"]}

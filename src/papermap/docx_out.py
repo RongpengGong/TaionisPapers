@@ -58,11 +58,11 @@ def build(blocks: list[tuple[str, str]]) -> bytes:
 def paragraphs(data: bytes) -> list[list[dict]]:
     """Read a .docx: a list of paragraphs, each a list of runs {text, sup}. Superscript runs are
     kept apart because numbered citations are often written as superscript digits."""
-    import xml.etree.ElementTree as ET
+    from .workbench.office import _xml
 
     ns = {"w": _W}
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        root = ET.fromstring(z.read("word/document.xml"))
+        root = _xml(z, "word/document.xml")
     out = []
     for p in root.iter(f"{{{_W}}}p"):
         runs = []

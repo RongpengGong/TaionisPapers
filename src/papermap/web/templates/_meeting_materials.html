@@ -1,12 +1,27 @@
 <div id="meeting-materials" data-initial="{{ initial_material|tojson|forceescape }}">
-  <div class="material-selection" aria-label="{{ _('已选资料') }}"></div>
+  <button type="button" class="material-summary secondary" aria-expanded="false" aria-controls="material-selection" hidden></button>
+  <div id="material-selection" class="material-selection" aria-label="{{ _('已选资料') }}"></div>
   <details class="material-picker">
     <summary>{{ _("选择会议资料") }}</summary>
     <div class="material-kinds" role="group" aria-label="{{ _('资料分类') }}">
       {% for key,label in [('field','学科'),('tool','工具'),('handbook','手册'),('paper','文章')] %}
       <button type="button" data-kind="{{ key }}" aria-pressed="false">{{ _(label) }}</button>
       {% endfor %}
+      {% if collection_tree %}<button type="button" data-kind="collections" aria-pressed="false">{{ _("文章分组") }}</button>{% endif %}
     </div>
+    {% if collection_tree %}
+    <div class="material-collections" hidden>
+      <p class="muted small">{{ _("点击分组，选入该组及子分组的全部文章。") }}</p>
+      <div class="material-results">
+        {% for node in collection_tree recursive %}
+        <button type="button" class="secondary" data-collection="{{ node.id }}" style="--depth:{{ loop.depth0 }}">
+          <span>{{ node.name }}</span><span class="muted small">{{ _("含子分组") if node.children else node.n }}</span>
+        </button>
+        {% if node.children %}{{ loop(node.children) }}{% endif %}
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
     <div class="material-browser" hidden>
       <div class="material-filters">
         <input type="search" maxlength="200" aria-label="{{ _('搜索资料') }}" placeholder="{{ _('搜索资料') }}">
@@ -15,6 +30,7 @@
           {% for node in collection_tree recursive %}<option value="{{ node.id }}">{{ '　' * loop.depth0 }}{{ node.name }}</option>
           {% if node.children %}{{ loop(node.children) }}{% endif %}{% endfor %}
         </select>
+        <button type="button" class="material-bulk secondary" hidden></button>
       </div>
       <div class="material-results"></div>
       <span class="muted small" role="status"></span>

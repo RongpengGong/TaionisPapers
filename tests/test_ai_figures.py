@@ -79,12 +79,30 @@ def test_formulas_and_prices():
     assert len(slots) == 3 and "pm-math-display" in slots[2]
 
 
+def test_jump_links_leave_figure_source_svg_and_other_markup_intact():
+    spec = {"type": "diagram", "title": 'A "quoted" title [p.8]', "nodes": [{"id": "a", "text": "B [p.4]"}],
+            "caption": "Diagram & sources [p.2–6]"}
+    fig = figspec.render(json.dumps(spec))
+    assert fig.startswith('<figure class="pm-fig"')
+    prefix = ('<a href="/paper?q=[p.8]" title="> [p.9]">[p.1]</a>\n'
+              '<pre><code>[p.5]</code></pre><img alt="[p.4]"><code>[p.6]</code><!-- [p.2] -->\n')
+    tail = "<p>A &amp; B [p. 10-11] &lt;x&gt;\n<strong>[p.3]</strong> [p.10234]</p>"
+    linked = chat.page_links(prefix + fig + tail)
+    expected_fig = fig.replace('[p.2–6]</figcaption>',
+                               '<a href="#" class="chat-page" data-page="2">p.2–6</a></figcaption>')
+    assert linked == (prefix + expected_fig + '<p>A &amp; B <a href="#" class="chat-page" data-page="10">'
+                      'p.10–11</a> &lt;x&gt;\n<strong><a href="#" class="chat-page" data-page="3">'
+                      'p.3</a></strong> [p.10234]</p>')
+    assert chat.page_links(linked) == linked
+
+
 def test_answers_draw_figures_and_figures_can_be_kept_as_jots(config, registry):
     pipe, _ = make_pipeline(config, registry)
     config.ensure_dirs()
     c = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")
     tok = _token(c)
-    answer = ("于是我们建立了：\n\n$$Y = f(R)$$\n\n```figure\n" + json.dumps(CHART, ensure_ascii=False) + "\n```\n\n"
+    chart = {**CHART, "caption": "图注 [p.2–6]"}
+    answer = ("于是我们建立了：\n\n$$Y = f(R)$$\n\n```figure\n" + json.dumps(chart, ensure_ascii=False) + "\n```\n\n"
               "代码里的不画：\n\n```json\n{\"series\": []}\n```\n")
     store = chat.page_store(config.data_dir, "/fields")
     chat.append(store, {"role": "user", "content": "为什么结论相反？"})
@@ -95,6 +113,9 @@ def test_answers_draw_figures_and_figures_can_be_kept_as_jots(config, registry):
     assert '<pre><code>{"series": []}' in html and html.count("<svg") == 1  # ordinary code stays code
     spec = re.search(r'data-spec="([^"]+)"', html).group(1)
     import html as h
+    assert json.loads(h.unescape(spec))["caption"] == chart["caption"]
+    assert html.count('class="chat-page"') == 1
+    assert 'data-page="2">p.2–6</a></figcaption>' in html
     r = c.post("/api/figure/jot", json={"csrf": tok, "spec": h.unescape(spec), "title": "学科", "path": "/fields"}).json()
     assert r["ok"]
     jot = notecards.get_jot(config.knowledge_dir, r["id"])

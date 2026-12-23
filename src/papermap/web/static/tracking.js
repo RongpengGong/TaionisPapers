@@ -1,40 +1,149 @@
 // New-literature page: run a check, act on candidates, manage watches, follow authors.
 (function () {
   const root = document.getElementById("tracking"); if (!root) return;
+  const focused = root.dataset.focus === "1";
   const csrf = document.body.dataset.csrf;
   const say = m => (window.pmToast ? window.pmToast(m) : alert(m));
+  for (const id of ["tr-weekly","tr-scoring"]) {
+    const pane = document.getElementById(id);
+    if (!pane) continue;
+    if (location.hash === "#" + id) pane.open = true;
+    root.querySelector('a[href="#' + id + '"]')?.addEventListener("click", () => { pane.open = true; });
+  }
   async function post(url, body) {
     try {
       const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ csrf, ...body }) });
       const data = await r.json().catch(() => null);
+      if (data?.ok) window.dispatchEvent(new Event("pm-activity"));
       return r.ok && data ? data : {ok: false, message: data?.message || "HTTP " + r.status};
     } catch { return {ok: false, message: t("网络错误")}; }
   }
 
   const run = document.getElementById("tr-run");
+  const live = document.getElementById("tr-live");
+  const panel = document.getElementById("tr-network");
+  const diagnose = document.getElementById("tr-diagnose");
+  const retryButtons = root.querySelectorAll?.("[data-retry-source]") || [];
+  const enableChecks = yes => {
+    run.disabled = !yes;
+    for (const btn of retryButtons) btn.disabled = !yes;
+    if (diagnose) diagnose.disabled = !yes;
+  };
+  if (panel) {
+    const opener = document.getElementById("tr-network-open");
+    const auto = document.getElementById("tr-auto");
+    const hint = document.getElementById("tr-net-hint");
+    const expand = value => {
+      panel.hidden = !value;
+      opener.setAttribute("aria-expanded", String(value));
+      const url = new URL(location.href);
+      if (value) url.hash = "tr-network";
+      else if (url.hash === "#tr-network") url.hash = "";
+      history.replaceState(history.state, "", url);
+    };
+    opener.addEventListener("click", () => expand(panel.hidden));
+    document.getElementById("tr-network-jump").addEventListener("click", () => {
+      expand(true); opener.scrollIntoView({block:"start"}); opener.focus({preventScroll:true});
+    });
+    if (location.hash === "#tr-network") expand(true);
+    auto.addEventListener("change", async () => {
+      const enabled = auto.checked;
+      auto.disabled = true;
+      const result = await post("/api/tracking/recovery", {enabled});
+      auto.disabled = false;
+      auto.checked = result.ok ? result.automatic : !enabled;
+      say(result.ok ? (auto.checked ? t("已开启自动补查") : t("已关闭自动补查")) : result.message || t("操作失败"));
+    });
+    diagnose.addEventListener("click", async () => {
+      if (diagnose.disabled || run.disabled) return;
+      enableChecks(false);
+      hint.hidden = true;
+      const before = diagnose.textContent;
+      diagnose.textContent = t("正在检测…");
+      const results = {};
+      try {
+        await Promise.all([...panel.querySelectorAll("[data-check-source]")].map(async row => {
+          const source = row.dataset.checkSource;
+          const status = row.querySelector(".tr-net-status"), timing = row.querySelector(".tr-net-time");
+          row.dataset.connection = "busy";
+          status.textContent = t("正在检测…");
+          timing.textContent = "";
+          const check = await post("/api/tracking/connection", {source});
+          results[source] = check;
+          row.dataset.connection = check.ok ? "ready" : "failed";
+          status.textContent = check.ok ? t("连接正常") : check.reason === "busy" ? t("请稍后再测")
+            : check.label || check.message || t("来源暂时不可用");
+          if (Number.isFinite(check.elapsed_ms) && check.reason !== "busy")
+            timing.textContent = check.elapsed_ms ? check.elapsed_ms.toLocaleString() + " ms" : "< 1 ms";
+        }));
+        const pm = results.pubmed;
+        if (pm?.reason === "cert") {
+          hint.textContent = t("证书未通过校验。请检查系统日期和网络证书，Taionis Papers 已停止本次连接。");
+        } else if (pm?.reason === "tls" && results.europepmc?.ok) {
+          hint.textContent = t("PubMed 安全连接中断，Europe PMC 可用。可先补查，恢复后再重试原站。");
+        } else if (pm?.ok) {
+          hint.textContent = t("PubMed 已返回可核对的记录。检测不会改变订阅进度，可在来源列表重试未完成的订阅。");
+        } else {
+          hint.textContent = t("请检查当前网络或代理，稍后再试。检测不会修改订阅进度。");
+        }
+        hint.hidden = false;
+      } finally {
+        enableChecks(true);
+        diagnose.textContent = before;
+      }
+    });
+  }
+  document.getElementById("tr-origin")?.addEventListener("change", e => {
+    const url = new URL(location.href);
+    url.searchParams.delete("offset");
+    url.searchParams.delete("candidate");
+    url.hash = "";
+    if (focused) url.searchParams.set("focus", "1");
+    if (e.target.value) {
+      url.searchParams.set("origin", e.target.value);
+      url.searchParams.set("all", "1");
+    } else {
+      url.searchParams.delete("origin");
+      url.searchParams.delete("all");
+    }
+    location.href = url.href;
+  });
+
   async function waitDone() {
     for (;;) {
-      await new Promise(r => setTimeout(r, 2500));
-      const s = await fetch("/api/tracking/status").then(r => r.json()).catch(() => ({}));
-      if (!s.running) { location.reload(); return; }
+      await new Promise(r => setTimeout(r, 1800));
+      const s = await fetch("/api/tracking/status", {cache:"no-store"}).then(r => r.json()).catch(() => null);
+      if (s?.running === false) { location.reload(); return; }
+      if (!live || !s?.progress) continue;
+      const p = s.progress;
+      const name = p.source === "europepmc" ? t("Europe PMC 补查") : t("检查订阅");
+      live.textContent = name + " · " + p.done + " / " + p.total + " · " + t("新增") + " " + p.new;
+      live.hidden = false;
     }
   }
-  run.addEventListener("click", async () => {
-    run.disabled = true; run.textContent = t("检查中…");
-    const j = await post("/api/tracking/run", { force: true });
-    if (!j.ok) { say(j.message || t("操作失败")); }
-    waitDone();
-  });
+  async function checkSources(source) {
+    if (run.disabled) return;
+    const label = run.textContent;
+    enableChecks(false);
+    run.textContent = t("检查中…");
+    const j = await post("/api/tracking/run", source ? {retry_source:source} : {force:true});
+    if (j.ok) { waitDone(); return; }
+    say(j.message || t("操作失败"));
+    enableChecks(true);
+    run.textContent = label;
+  }
+  run.addEventListener("click", () => checkSources(""));
+  for (const btn of retryButtons) btn.addEventListener("click", () => checkSources(btn.dataset.retrySource));
   if (run.disabled) waitDone();
 
   const here = root.dataset.status;
   const tabCount = k => document.querySelector(`.tr-tab[data-tr-status="${k}"] i`);
   function bump(k, d) { const el = k && tabCount(k); if (el) el.textContent = Math.max(0, (parseInt(el.textContent, 10) || 0) + d); }
   // Only confirmed changes shift the following page and the tab counts.
-  function moveOut(card, to) {
+  function moveOut(card, to, readOnly = false) {
     if (to === here) return;
-    bump(here, -1); bump(to, +1);
+    if (!readOnly) { bump(here, -1); bump(to, +1); }
     const list = card.parentElement;
     // Moving a displayed candidate out shifts the following results one row earlier.
     const next = list.querySelector("[data-next-candidates]");
@@ -51,7 +160,7 @@
       if (list && !list.querySelector(".tr-card")) {
         const p = document.createElement("p");
         p.className = "ev-empty";
-        p.textContent = here === "new" ? t("暂时没有新的候选。点「立即检查」或等每天的自动检查。") : t("这里还是空的。");
+        p.textContent = focused ? t("这组看完了。") : here === "new" ? t("暂时没有新的候选。点「立即检查」或等每天的自动检查。") : t("这里还是空的。");
         list.appendChild(p);
       }
     }, 320);
@@ -75,15 +184,27 @@
   }
 
   root.addEventListener("click", async e => {
-    const b = e.target.closest("[data-tact]");
+    const b = e.target.closest("[data-tact], [data-tr-mark]");
     if (b) {
       if (b.disabled) return;
       const card = b.closest("[data-cand]"), cid = card.dataset.cand;
-      const actions = card.querySelectorAll("[data-tact]");
+      const actions = card.querySelectorAll("[data-tact], [data-tr-mark]");
       const action = b.dataset.tact, dest = b.dataset.dest || "";
       // One decision per card, including clicks on a different action while the POST is pending.
       actions.forEach(el => { el.disabled = true; });
       try {
+        if (b.dataset.trMark) {
+          const seen = b.dataset.on === "1";
+          const j = await post("/api/tracking/brief", {project:0, token:b.dataset.trMark, seen});
+          if (!j.ok) { say(j.message || t("操作失败")); return; }
+          if (seen && root.dataset.read !== "1") {
+            moveOut(card, "", true);
+          } else {
+            b.dataset.on = seen ? "0" : "1";
+            b.textContent = seen ? t("标为未读") : t("我看过了");
+          }
+          return;
+        }
         const j = await post(`/api/tracking/candidates/${cid}`, { action, dest });
         if (!j.ok) { say(j.message || t("操作失败")); return; }
         if (action !== "take") { moveOut(card, action); return; }
@@ -117,36 +238,13 @@
     box.classList.toggle("off", !w.checked);
   });
 
-  // translated titles and abstracts arrive in the background: fill them in without a reload
-  const note = document.getElementById("tr-tr-note");
-  function fill(card, tr) {
-    const tt = card.querySelector("[data-tr-title]");
-    if (tt && tr.title && tt.hidden) { tt.textContent = tr.title; tt.hidden = false; }
-    const orig = card.querySelector("[data-abs-orig]");
-    if (orig && tr.abstract) {
-      const p = document.createElement("p"); p.className = "tr-abs-tr"; p.dataset.trAbs = ""; p.textContent = tr.abstract;
-      const d = document.createElement("details"); d.className = "tr-abs-orig";
-      const s = document.createElement("summary"); s.className = "small muted"; s.textContent = t("原文");
-      orig.removeAttribute("data-abs-orig"); orig.before(p); orig.before(d); d.append(s, orig);
-    }
+  // Server-rendered buttons can be visible before this script loads.
+  // Unlock only the controls that are waiting for handlers. A running
+  // check or a score button waiting for its cost estimate stays disabled.
+  for (const control of root.querySelectorAll("[data-tr-init]")) {
+    control.removeAttribute("data-tr-init");
+    control.disabled = false;
   }
-  async function pollTranslations() {
-    for (let i = 0; i < 200; i++) {
-      const missing = [...root.querySelectorAll("[data-cand]")].filter(c => {
-        const tt = c.querySelector("[data-tr-title]"); return tt && tt.hidden;
-      });
-      if (!missing.length) break;
-      const ids = missing.map(c => c.dataset.cand).join(",");
-      const j = await fetch("/api/tracking/translations?ids=" + ids).then(r => r.json()).catch(() => null);
-      if (!j) break;
-      for (const c of missing) { const tr = j.items[c.dataset.cand]; if (tr) fill(c, tr); }
-      const running = note && note.querySelector("[data-tr-running]");
-      if (running) running.hidden = !j.running;
-      if (!j.running) break;
-      await new Promise(r => setTimeout(r, 3000));
-    }
-  }
-  if (note) pollTranslations();
 
   // follow an author
   const q = document.getElementById("tr-author-q"), res = document.getElementById("tr-author-res");
@@ -186,15 +284,19 @@
     body: JSON.stringify({ csrf, ...body }) }).then(r => r.json()).catch(() => ({ ok: false, message: t("操作失败") }));
   const reload = () => (window.pmHardReload ? window.pmHardReload() : location.reload());
   const KEY = "pm_tracking_lens";
+  const focused = root.dataset.focus === "1";
 
   const lensSel = document.getElementById("tr-lens"), minSel = document.getElementById("tr-min");
-  const go = (lens, min) => {
+  const go = (lens, min, restore = false) => {
     const u = new URL(location.href);
     u.searchParams.delete("offset"); u.searchParams.delete("candidate"); u.hash = "";
-    lens ? u.searchParams.set("lens", lens) : u.searchParams.delete("lens");
-    min && +min > 0 && lens ? u.searchParams.set("min", min) : u.searchParams.delete("min");
+    if (focused) u.searchParams.set("focus", "1");
+    else if (!u.searchParams.has("status") && !restore) u.searchParams.set("status", root.dataset.status);
+    u.searchParams.set("lens", lens || "0");
+    min && +min > 0 && (lens || focused) ? u.searchParams.set("min", min) : u.searchParams.delete("min");
     try { localStorage.setItem(KEY, lens || ""); } catch (e) { /* private mode */ }
-    location.href = u.href;
+    if (restore) location.replace(u.href);
+    else location.href = u.href;
   };
   // the page opens on the lens used last
   const asked = new URLSearchParams(location.search);
@@ -204,8 +306,8 @@
     location.replace("/tracking?candidate=" + bookmarked[1] + location.hash);
     return;
   }
-  if (!bookmarked && !asked.has("candidate") && !asked.has("lens") && last && lensSel && [...lensSel.options].some(o => o.value === last)) { go(last, 0); return; }
-  lensSel && lensSel.addEventListener("change", () => go(lensSel.value, 0));
+  if (!bookmarked && !asked.size && last && lensSel && [...lensSel.options].some(o => o.value === last)) { go(last, 0, true); return; }
+  lensSel && lensSel.addEventListener("change", () => go(lensSel.value, focused ? minSel.value : 0));
   minSel && minSel.addEventListener("change", () => go(lensSel.value, minSel.value));
 
   const low = document.getElementById("tr-low");
@@ -260,7 +362,14 @@
   }
   if (modelEstimate) {
     bar.querySelector("[data-retry-estimate]").addEventListener("click", loadEstimate);
-    loadEstimate();
+    const section = document.getElementById("tr-scoring");
+    const estimateOnOpen = () => {
+      if (!section.open) return;
+      section.removeEventListener("toggle", estimateOnOpen);
+      loadEstimate();
+    };
+    if (section.open) loadEstimate();
+    else section.addEventListener("toggle", estimateOnOpen);
   }
   async function follow(id) {
     for (;;) {

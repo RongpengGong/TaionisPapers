@@ -96,25 +96,37 @@ def test_unfinished_answers():
     assert chat.unfinished("```python\na = '$$'") == ("```python\na = '$$'", False)
 
 
-def test_chat_sends_the_answer_while_it_is_written(config, registry, pdfs):
+def test_chat_sends_the_answer_while_it_is_written(config, registry, pdfs, monkeypatch):
     c, pipe, _ = reader_client(config, registry, pdfs)
     pid = registry.paper_by_doi(OWN_DOI)["id"]
-    go_on, options = threading.Event(), []
+    # Keep each simulated generation open until the streaming consumer
+    # actually processes its first fragment. A shared timer lets the second
+    # endpoint finish before its consumer has even started on a busy machine.
+    partial, options = threading.Event(), []
+    unfinished = chat.unfinished
+
+    def observe(text):
+        result = unfinished(text)
+        partial.set()
+        return result
+
+    monkeypatch.setattr(chat, "unfinished", observe)
 
     def create(on_delta=None, **kw):
         options.append(on_delta is not None)
         if on_delta:
+            partial.clear()
             on_delta("**First** [p.1]")
-            go_on.wait(5)
+            assert partial.wait(5), "stream did not process the first fragment"
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="**First** [p.1] and last"))],
                                model="m", usage=None)
 
     pipe.llm = LLMClient(config, registry, client=SimpleNamespace(
         reports_deltas=True, chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
-    threading.Timer(0.5, go_on.set).start()
     for url, body in ((f"/api/paper/{pid}/chat", {}), ("/api/page-chat", {"key": "/map"})):
         r = c.post(url, json={"csrf": _token(c), "text": "问", "stream": True, "turn": "turn-stream1", **body})
         lines = [json.loads(x) for x in r.text.splitlines()]
+        assert len(lines) >= 2 and "done" not in lines[0]
         assert "<strong>First</strong>" in lines[0]["html"] and 'data-page="1"' in lines[0]["html"]
         assert lines[-1]["done"]["ok"] and lines[-1]["done"]["reply"]["content"].endswith("and last")
     # without "stream" the reply is the plain JSON it always was; errors arrive as the final line

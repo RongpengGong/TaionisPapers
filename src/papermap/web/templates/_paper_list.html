@@ -1,5 +1,5 @@
 {% set names = {'awaiting_pdf':_('缺 PDF'),'new':_('等待处理'),'extracting':_('处理中…'),'doi_unverified':_('DOI 待确认'),'skipped_supplement':_('补充材料'),'error':_('出错'),'ignored':_('已忽略')} %}
-{% if partial and not extending %}<template data-list-total="{{ list_total }}"><select>{% include "_library_options.html" %}</select></template>{% endif %}
+{% if partial and not extending %}<template data-list-total="{{ list_total }}" data-start="{{ list_start }}"><select>{% include "_library_options.html" %}</select></template>{% endif %}
 {% if newer %}<button type="button" class="ghost-btn list-more" data-after="{{ papers[0].id }}">↑ {{ _("加载更多") }}</button>{% endif %}
 {% for p in papers %}
 <a class="paper-row {{ 'selected' if p.id == selected }}" href="/?id={{ p.id }}" data-id="{{ p.id }}" draggable="true">

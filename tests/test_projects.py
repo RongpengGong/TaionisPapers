@@ -48,3 +48,36 @@ def test_project_gathers_papers_questions_and_jots(config, registry, pdfs):
     assert evidence.questions(registry) and notecards.get_jot(config.knowledge_dir, j["id"])
     assert c.get(f"/project/{prj}").status_code == 404
     assert c.post("/api/projects", json={"csrf": "bad", "name": "x"}).status_code == 403
+
+
+def test_paper_menu_matches_project_membership_and_skips_full_project_scans(config, registry, monkeypatch):
+    from .test_web import client
+
+    web = client(config, registry)
+    first, second, other = (registry.create_paper(title=str(i), status="done") for i in range(3))
+    group = registry.create_collection("Root")
+    nested = registry.create_collection("Leaf", group)
+    registry.add_to_collection(nested, [first, second])
+    field = registry.execute("INSERT INTO fields(slug,name_zh,axis,status) VALUES ('omics','组学','topic','active')").lastrowid
+    registry.set_paper_field(first, field, status="accepted")
+    registry.set_paper_field(second, field, status="rejected")
+    question = evidence.create_question(registry, "Why?")
+    _entry(registry, question, second, "supports", "Evidence")
+    handles = []
+    for kind, ref in [("paper", f"00{other}"), ("collection", group), ("field", "omics"), ("question", question)]:
+        project = projects.create(registry, kind)
+        projects.link(registry, project, kind, ref)
+        handles.append(project)
+    archived = projects.create(registry, "Archived")
+    projects.link(registry, archived, "paper", first)
+    projects.update(registry, archived, status="archived")
+    for pid, status, trial in [(first, "done", 0), (second, "done", 0), (other, "new", 0), (first, "new", 0),
+                               (first, "done", 1), (second, "ignored", 0)]:
+        registry.update_paper(pid, status=status, trial=trial)
+        menu = projects.paper_menu(registry, registry.get_paper(pid))
+        expected = {p for p in handles if pid in projects.paper_ids(registry, p)}
+        assert {p["id"] for p in menu["pprojects"]} == expected
+        assert {p["id"] for p in menu["all_projects"]} == set(handles) - expected
+    monkeypatch.setattr(projects, "paper_ids", lambda *_: 1 / 0)
+    monkeypatch.setattr(registry, "collections", lambda: 1 / 0)
+    assert web.get(f"/paper/{other}/panel?compact=true").status_code == 200

@@ -190,7 +190,8 @@ def list_papers(ctx: Ctx, args: dict) -> str:
 def search_library(ctx: Ctx, args: dict) -> str:
     q = _str(args, "query", limit=300)
     limit = _int(args, "limit", 10, 1, 15)
-    hits = search.search(ctx.registry, q, limit=300, any_term=bool(args.get("any")), visible_only=True)
+    hits = search.search(ctx.registry, q, limit=300, any_term=bool(args.get("any")), visible_only=True,
+                         include_body=False)
     groups = search.grouped(ctx.registry, hits)
     if ctx.scope_ids is not None and not args.get("all"):
         inside = set(ctx.scope_ids)
@@ -307,7 +308,8 @@ def read_pages(ctx: Ctx, args: dict) -> str:
 def find_in_paper(ctx: Ctx, args: dict) -> str:
     row = _paper(ctx, args)
     q = _str(args, "query", limit=300)
-    hits = search.search(ctx.registry, q, kinds={"page"}, paper_ids=[row["id"]], limit=12, any_term=True)
+    hits = search.search(ctx.registry, q, kinds={"page"}, paper_ids=[row["id"]], limit=12, any_term=True,
+                         include_body=False)
     if not hits:
         return "No page contains these terms."
     return "\n".join(f"p.{h['page'] + 1}: {h['snippet'][:300]}" for h in hits)

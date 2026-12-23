@@ -1,0 +1,18 @@
+{
+  "productName": "Taionis Papers",
+  "version": "1.0.2",
+  "identifier": "com.papermap.app",
+  "build": { "frontendDist": "assets" },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [],
+    "security": {
+      "capabilities": [],
+      "csp": "default-src 'none'; style-src 'self'; img-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../src/papermap/web/static/icon.png", "../build/PaperMap.ico"]
+  }
+}

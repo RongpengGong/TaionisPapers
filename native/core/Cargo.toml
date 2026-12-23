@@ -1,0 +1,23 @@
+[package]
+name = "papermap-core"
+version = "1.0.2"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "papermap_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.27", features = ["abi3-py310"] }
+crc32fast = "1.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+pyo3-build-config = "0.27"
+
+[features]
+extension = ["pyo3/extension-module"]

@@ -1,10 +1,12 @@
 # <img src="src/papermap/web/static/icon.png" width="56" align="center" alt=""> Taionis Papers
 
-原名 **PaperMap**。已有文献库仍保存在 `~/PaperMap`，无需迁移。旧版下载包中的应用仍叫 `PaperMap.app` 或 `PaperMap.exe`。
+**在自己的电脑上读论文、整理证据、核对引用。** Taionis Papers 是一款适用于 macOS 和 Windows 的本地文献管理软件。两篇 PDF 可以并排读，摘录能带着页码存到同一个研究问题下。写稿时，点开一条引用就能回到原文，核对它究竟支持哪句话。
 
-**本地文献库、PDF 阅读器和研究写作工具，适用于 macOS 和 Windows。** 在 Taionis Papers 里，你可以从一篇新论文开始，把值得引用的原句和图表留在研究问题下。几个月后写稿，仍能从一句话回到当时读过的那一页。
+[下载 Taionis Papers 1.0.2](https://github.com/RongpengGong/TaionisPapers/releases/tag/v1.0.2) · [新版变化](docs/releases/v1.0.2.md) · [安装后先试一篇](#安装后先试一篇)
 
-**下载桌面版**　[Mac · Apple Silicon](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-Windows.zip)
+**下次准备组会，可以从一个分组开始。** 在会议室选中分组，连同子分组里的论文一起加入讨论。打开工作台，让 Agent 找出结论不一致的研究。逐条回到 PDF 核对原文，再决定把哪些论文归入「待复核」。默认设置下，改动文献库前会先列出操作单，等你确认。
+
+原名 **PaperMap**，沿用 `~/PaperMap` 文献库。升级前请先备份并退出旧版。使用远程 AI 时，你主动发送或授权查询的资料会交给所选服务商。
 
 [English](README.en.md) · [使用指南](docs/USAGE.md) · [版本更新](https://github.com/RongpengGong/TaionisPapers/releases) · [报告问题](https://github.com/RongpengGong/TaionisPapers/issues)
 
@@ -156,7 +158,7 @@
 | --- | --- |
 | **智能体小队** · 需要一份有出处的交付物 | 在会议室首页选「交给小队写报告」。指定课题综述、证据核对或新文献分诊。队长拆任务，成员检索和精读，质疑员检查结论。你可以给不同角色选模型、设置预算、查看进度，再决定采纳哪些提议。 |
 | **会议室** · 需要来回讨论 | 为组会或文献 Seminar 选论文、学科、手册等材料，会前与队长商量名单和分工。会议像群聊一样进行：直接说想法，由 AI 主持判断该谁回应，也可以 @ 某位成员或开子会议，让结论逐级汇总。下次打开同一场记录，可以继续讨论和修改总结。 |
-| **工作台（预览）** · 需要处理项目文件 | 不在侧边栏显示，在「问 AI」里说「打开工作台」即可进入。选择本机项目文件夹，让另行安装的外部 AI 引擎读取、分析或修改文件，同时只读查询文献库。每轮提问前创建快照，可以按文件或按整轮撤销。 |
+| **工作台** · 查库与整理 | 可以先问「最近收进来的五篇论文里，哪些还没读？」再让 Agent 把选中的论文加入分组。操作单会列出受影响的论文。只有处理项目文件时才需要关联目录。外部 Agent 使用各自的登录与额度。 |
 
 ![会议室提供周常复盘、课题组会、文献 Seminar、实验设计讨论、论文写作会和自由讨论。](docs/assets/screenshots/rooms-zh.jpg)
 
@@ -185,7 +187,7 @@
 
 <a id="pair"></a>
 
-**手机和平板配对。** 已有 Android 或鸿蒙配套客户端的用户，可在同一 Wi-Fi 下扫描桌面端「手机配对」二维码。按授予的权限下载论文离线读、同步摘录和阅读进度、整理标记，或把模型任务交给电脑。GitHub Releases 目前提供上述三个桌面包。
+**手机和平板配对。** 已有 Android 或鸿蒙配套客户端的用户，可在同一 Wi-Fi 下扫描桌面端「手机配对」二维码。按授予的权限下载论文离线读、同步摘录和阅读进度、整理标记，或把模型任务交给电脑。桌面安装包见本页顶部的下载入口。
 
 **按使用场景授予权限。** 只想在平板上看新文献时，可以单独开放列表。需要在手机上收录、重新框选图片或委托电脑生成译文时，再选择相应权限。阅读与生成任务可分别配置。
 
@@ -209,7 +211,21 @@ python -m pip install -e ".[dev,desktop]"
 papermap
 ```
 
-运行测试用 `python -m pytest -q`，单独启动网页界面用 `papermap serve --port 8799`。打包时安装 `.[build]`，在目标平台运行 `python packaging/build.py`。[开发与使用说明](docs/USAGE.md)
+[0.9.0 来源与补查](docs/releases/v0.9.0.md) 可以在「新文献」检测各来源的连接。PubMed 临时中断时，可选择让 Europe PMC 自动补查失败订阅的检索词。默认关闭，两个来源分别记录进度。支持从 0.8.0 原库升级。
+
+[0.8.0 多篇阅读](docs/releases/v0.8.0.md) 可以把两篇 PDF 并排打开，在所选的 2 至 32 篇论文中查找原文、比较方法与样本量。问 AI 时可逐条回到引用页核对。正常退出后恢复阅读布局。沿用 0.7.0 文献库、主题和单篇阅读界面。
+
+[0.7.0 检索升级](docs/releases/v0.7.0.md) 支持按页返回 PDF 全部匹配，按 Enter 和 Shift+Enter 前后定位。全库输入 `CD8+细胞` 可同时查找两个词，双引号保留完整短语。论文可按相关性或命中次数排序，支持翻页和展开同一篇中的其他命中。可从 0.6.0 原库升级。
+
+[0.6.0 阅读器](docs/releases/v0.6.0.md) 加快同一篇 PDF 内换词查找和长文缩放，按页更新批注。Rust 负责字符坐标、命中摘要和页面图片缓存管理。可直接从 0.5.0 升级，保留主题、快捷键和原有文献库。
+
+[0.5.0 桌面版](docs/releases/v0.5.0.md) 由 Rust 和 Tauri 管理窗口与菜单。论文列表按可视范围加载，支持直接跳到指定序号。每个窗口可切换八篇论文，最近使用的两份 PDF 可保持加载。桌面包自带本地 Python 服务，继续支持原有的 PDF、AI、翻译和扩展。
+
+运行测试用 `python -m pytest -q`，单独启动网页界面用 `papermap serve --port 8799`。[0.4.0](docs/releases/v0.4.0.md) 的 Rust 核心负责数据库连接和事务、后台任务调度、全文查询规划和相关性排序。它和旧版共用 SQLite 文献库。首次打开会给正文目录添加一个按类型查询的索引。
+
+桌面安装包已包含编译好的模块。从源码构建时，安装包含 Cargo 的 Rust 工具链并运行 `python packaging/build_native.py --test`。原生排序还需要 C 编译器、SQLite 扩展头文件和支持加载扩展的 Python 3.12 或以上版本。用 `python -m papermap --check-native` 检查实际启用的引擎。原生排序不可用时自动使用 SQLite。
+
+打包时安装 `.[build]`，在目标平台运行 `python packaging/build.py`。没有 Rust 工具链时可加 `--python-only`。[开发与使用说明](docs/USAGE.md) · [性能复测](benchmarks/README.md)
 
 </details>
 
@@ -230,7 +246,7 @@ Taionis Papers 是利用业余时间开发的个人项目，免费开源。如�
 ## 致谢
 
 * 元数据来自 [Crossref](https://www.crossref.org/) 与 [OpenAlex](https://openalex.org/)；新文献来自 OpenAlex、[PubMed](https://pubmed.ncbi.nlm.nih.gov/) 与 [bioRxiv / medRxiv](https://www.biorxiv.org/)；开放获取全文来自 [PMC Open Access](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/)。
-* PDF 解析使用 [PyMuPDF](https://pymupdf.readthedocs.io/)，笔记编辑器基于 [Tiptap](https://tiptap.dev/)，桌面窗口基于 [pywebview](https://pywebview.flowrl.com/)。
+* PDF 解析使用 [PyMuPDF](https://pymupdf.readthedocs.io/)，笔记编辑器基于 [Tiptap](https://tiptap.dev/)，桌面窗口使用 [Tauri](https://tauri.app/)，兼容版使用 [pywebview](https://pywebview.flowrl.com/)。
 * 感谢 [Claude](https://claude.ai)（Anthropic）在开发中的协助。
 
 ## 开源许可证

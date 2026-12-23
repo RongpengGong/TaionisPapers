@@ -2,9 +2,12 @@
 computed outside the app process, backlinks do not re-read unchanged notes, long lists are paged."""
 import asyncio
 import json
+import sys
 import threading
 import time
+from contextlib import suppress
 
+import pytest
 from fastapi.testclient import TestClient
 
 from papermap import notelinks, perfmon, reader
@@ -56,6 +59,84 @@ def test_monitor_names_the_request_that_blocks_the_event_loop(monkeypatch):
     asyncio.run(scenario())
     loop = [s for s in perfmon.recent() if s["kind"] == "loop"]
     assert loop and "POST /api/slow" in loop[0]["where"][0]
+
+
+def test_background_probes_park_and_still_detect_first_blocking_request(monkeypatch):
+    perfmon.reset()
+    monkeypatch.setattr(perfmon, "_log", None)
+    perfmon.set_foreground(False)
+
+    async def scenario():
+        probe = asyncio.create_task(perfmon.loop_probe())
+        await asyncio.sleep(0)
+        assert not perfmon._sampling.is_set() and perfmon._parked
+        # Idle timer coalescing must not be reported as a stalled window.
+        time.sleep(0.16)
+        await asyncio.sleep(0)
+        assert not perfmon.recent()
+        perfmon.request_started(42, "GET /remote")
+        try:
+            assert perfmon._sampling.is_set()
+            time.sleep(0.2)
+        finally:
+            perfmon.request_finished(42)
+        await asyncio.sleep(0.04)
+        assert not perfmon._sampling.is_set() and perfmon._parked
+        assert any("GET /remote" in w for s in perfmon.recent() for w in s["where"])
+        await asyncio.to_thread(perfmon.set_foreground, True)
+        assert perfmon._sampling.is_set() and not perfmon._parked
+        perfmon.set_foreground(False)
+        await asyncio.sleep(0.05)
+        probe.cancel()
+        with suppress(asyncio.CancelledError):
+            await probe
+        assert not perfmon._parked
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        perfmon.set_foreground(True)
+        perfmon.reset()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS window notifications")
+def test_mac_monitor_follows_key_windows_and_unsubscribes(monkeypatch):
+    import AppKit as A
+    from unittest.mock import Mock
+
+    from papermap.desktop import _monitor_mac_windows
+
+    app = Mock()
+    app.isActive.return_value = True
+    key = app.keyWindow.return_value
+    key.occlusionState.return_value = A.NSWindowOcclusionStateVisible
+    monkeypatch.setattr(A, "NSApp", lambda: app)
+    center = A.NSNotificationCenter.defaultCenter()
+    stop = _monitor_mac_windows()
+    try:
+        assert not perfmon._sampling.is_set()
+        center.postNotificationName_object_(A.NSWindowDidBecomeKeyNotification, None)
+        assert perfmon._sampling.is_set()
+        key.occlusionState.return_value = 0
+        center.postNotificationName_object_(A.NSWindowDidChangeOcclusionStateNotification, None)
+        assert not perfmon._sampling.is_set()
+        key.occlusionState.return_value = A.NSWindowOcclusionStateVisible
+        app.isActive.return_value = False
+        center.postNotificationName_object_(A.NSWindowDidChangeOcclusionStateNotification, None)
+        assert not perfmon._sampling.is_set()
+        app.isActive.return_value = True
+        center.postNotificationName_object_(A.NSApplicationDidBecomeActiveNotification, None)
+        assert perfmon._sampling.is_set()
+        center.postNotificationName_object_(A.NSApplicationDidResignActiveNotification, None)
+        assert not perfmon._sampling.is_set()
+        center.postNotificationName_object_(A.NSWindowDidBecomeKeyNotification, None)
+        assert perfmon._sampling.is_set()
+        center.postNotificationName_object_(A.NSWindowDidResignKeyNotification, None)
+        assert not perfmon._sampling.is_set()
+    finally:
+        stop()
+    center.postNotificationName_object_(A.NSWindowDidResignKeyNotification, None)
+    assert perfmon._sampling.is_set()
 
 
 def test_reader_text_layer_is_cached_and_reused(tmp_path, monkeypatch):
@@ -123,3 +204,20 @@ def test_status_page_shows_smoothness(config, registry):
     perfmon.start()
     c = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")
     assert "界面流畅度" in c.get("/status").text
+
+
+def test_monitor_rotates_complete_utf8_lines_during_long_session(tmp_path, monkeypatch):
+    log = tmp_path / "perf.jsonl"
+    monkeypatch.setattr(perfmon, "_log", log)
+    monkeypatch.setattr(perfmon, "_LOG_LIMIT", 190)
+    try:
+        for i in range(25):
+            perfmon._record("test", 0.125, [f"测试 {i}"])
+        old = log.with_suffix(".old.jsonl")
+        assert set(tmp_path.iterdir()) == {log, old}
+        for path in (old, log):
+            assert 0 < path.stat().st_size <= 190
+            assert all(json.loads(line)["ms"] == 125 for line in path.read_text("utf-8").splitlines())
+        assert json.loads(log.read_text("utf-8").splitlines()[-1])["where"] == ["测试 24"]
+    finally:
+        perfmon.reset()

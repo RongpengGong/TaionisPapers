@@ -1,0 +1,275 @@
+/* Keep the same materials as the rest of the desktop. desktop.css owns the
+   window, toolbar, reader, control and accessibility variants. This sheet only
+   lays out the new controls. The paired touch client has its own layout. */
+@media screen {
+  .app .sidebar-restore,
+  html.library-workspace[data-sidebar-collapsed] body.app:not(.list-collapsed) .sidebar-restore,
+  #library-selection[hidden], #detail .reading-tabs[hidden], .library-window-status[hidden] { display:none; }
+  html[data-sidebar-collapsed] body.app .sidebar-restore {
+    display:grid;place-items:center;position:fixed;inset:calc(50% - 23px) auto auto 0;
+    width:17px;height:46px;padding:0;z-index:25;border-radius:0 10px 10px 0;
+    font:500 19px/1 system-ui;border-left:0;
+  }
+  html[data-sidebar-collapsed] body.app .sidebar-restore:hover { color:var(--accent); }
+  #paper-list-pane { position:relative;container:library-list / inline-size; }
+  #paper-list-pane .list-head {
+    display:grid;grid-template-columns:30px minmax(0,1fr) clamp(104px,39%,148px) 30px;
+    align-items:center;flex:none;gap:6px;padding:7px;
+  }
+  #paper-list-pane .list-head :is(#q,#status_filter,#export_btn),
+  #paper-list-pane .list-head button.library-sidebar-button {
+    display:flex;align-items:center;justify-content:center;padding:0;margin:0;
+    min-height:30px;height:30px;min-width:0;width:100%;max-width:none;font-size:12px;
+  }
+  #paper-list-pane .list-head :is(#q,#status_filter) { display:block;padding-inline:9px; }
+  #paper-list-pane .list-head #status_filter { padding-inline:8px 19px;font-size:11.5px;text-overflow:ellipsis; }
+  #paper-list-pane .list-head svg { width:16px;height:16px; }
+  html[data-native-sidebar] body.app #paper-list-pane .library-sidebar-button,
+  html[data-native-sidebar][data-sidebar-collapsed] body.app .sidebar-restore { display:none; }
+  html[data-native-sidebar] #paper-list-pane .list-head {
+    grid-template-columns:minmax(0,1fr) clamp(110px,43%,150px) 30px;
+  }
+  @container library-list (max-width:269px) {
+    #paper-list-pane .list-head { grid-template-columns:28px minmax(0,1fr) 28px;gap:5px;padding:6px; }
+    #paper-list-pane .list-head #q { grid-column:2/-1; }
+    #paper-list-pane .list-head #status_filter { grid-column:1/3; }
+    html[data-native-sidebar] #paper-list-pane .list-head { grid-template-columns:minmax(0,1fr) 28px; }
+    html[data-native-sidebar] #paper-list-pane .list-head #q { grid-column:1/-1; }
+    html[data-native-sidebar] #paper-list-pane .list-head #status_filter { grid-column:1; }
+  }
+  #library-selection {
+    display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 9px;margin:0 5px 4px;
+    background:var(--accent-soft);color:var(--accent);font-size:12px;flex:none;border-radius:12px;
+  }
+  #library-selection button { font-size:11px;padding:3px 6px; }
+  #paper-list-pane .library-window-status {
+    position:absolute;bottom:48px;left:50%;transform:translateX(-50%);z-index:4;
+    padding:6px 12px;background:var(--card);color:var(--accent);font-size:12px;
+  }
+  #paper-list-pane .today-part .today-t { white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block; }
+  /* A row's full border box is the distance between virtual indices.
+     Keep shadows on the selected row, never blur the entire scrolling list. */
+  .library-list-scroll { overflow-anchor:none; }
+  #paper_list.virtual-papers { display:block;overflow:visible;box-sizing:border-box;padding-inline:5px; }
+  #paper_list.virtual-papers > .paper-row {
+    box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;
+    align-items:stretch;margin:0;padding:6px 10px;gap:2px;overflow:hidden;
+    height:var(--paper-pitch);min-height:var(--paper-pitch);border-radius:11px;
+  }
+  #paper_list.virtual-papers > .paper-row:is(.selected,.multi) {
+    border-color:var(--bar-stroke);
+    box-shadow:inset 3px 0 var(--accent),var(--paper-edge,var(--desk-edge));
+  }
+  #paper_list.virtual-papers > .paper-row:has(.row-star.on) {
+    box-shadow:inset 3px 0 #e9aa24;
+  }
+  #paper_list.virtual-papers > .paper-row.selected:has(.row-star.on) {
+    box-shadow:inset 3px 0 #e9aa24,var(--paper-edge,var(--desk-edge));
+  }
+  #paper_list.virtual-papers > .paper-row.multi { border-color:var(--accent); }
+  #paper_list.virtual-papers > .paper-row:focus-visible { outline-offset:-3px; }
+  #paper_list.virtual-papers .t { line-height:18px;max-height:36px;overflow-wrap:anywhere; }
+  #paper_list.virtual-papers .m { line-height:15px; }
+  #paper_list.virtual-papers .tags { display:flex;align-items:center;flex-wrap:nowrap;min-height:16px;overflow:hidden;gap:3px; }
+  #paper_list.virtual-papers .tags i {
+    line-height:16px;padding-block:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  }
+  #paper_list.virtual-papers .tags .row-star { flex:none; }
+  #paper_list.virtual-papers .tags .row-star.on { color:#785012; }
+  #paper_list.virtual-papers .row-star:not(.on) { order:1;margin-left:auto; }
+  #paper_list.virtual-papers .paper-row:has(.tags > :only-child:not(.on)) {
+    position:relative;gap:5px;padding-right:25px;
+  }
+  #paper_list.virtual-papers .tags:has(> :only-child:not(.on)) {
+    position:absolute;right:5px;top:calc(50% - 9px);
+  }
+  /* The tab strip and the jump bar are new. Inherit the active palette,
+     including plain white/black, wallpaper and reduced transparency. */
+  #detail .reading-tabs, #paper-list-pane .library-position {
+    display:flex;align-items:center;flex:none;gap:5px;min-width:0;
+    background:var(--bar-sheen),var(--bar-fill);border:1px solid var(--bar-stroke);
+    box-shadow:var(--bar-shadow);border-radius:16px;
+    -webkit-backdrop-filter:var(--bar-filter);backdrop-filter:var(--bar-filter);
+  }
+  #detail .reading-tabs {
+    position:relative;overflow-x:auto;overscroll-behavior-x:contain;
+    margin:6px 6px 0;padding:4px;scrollbar-width:thin;
+  }
+  #detail .paper-tab {
+    display:flex;align-items:center;flex:1 0 142px;min-width:0;max-width:232px;gap:3px;
+    padding:0 5px 0 11px;height:30px;border:1px solid transparent;border-radius:999px;color:var(--muted);
+  }
+  #detail .paper-tab:hover { background:var(--side-hover);color:var(--fg); }
+  #detail .paper-tab.is-active {
+    background:var(--sheet-glint,none),var(--row-sel);color:var(--fg);
+    border-color:var(--bar-stroke);box-shadow:var(--paper-edge,var(--desk-edge));
+  }
+  #detail .paper-tab.is-active::before {
+    content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--accent);margin-right:3px;
+  }
+  #detail .paper-tab button {
+    display:block;color:inherit;min-width:0;letter-spacing:normal;background:none;
+    box-shadow:none;border:0;filter:none;padding:0;margin:0;
+  }
+  #detail .paper-tab [data-open-paper] {
+    flex:1;height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-weight:500;line-height:26px;text-align:left;font-size:12px;outline-offset:-1px;
+  }
+  #detail .paper-tab.is-active [data-open-paper] { font-weight:600; }
+  #detail .paper-tab [data-close-paper] { flex:none;width:20px;min-height:20px;line-height:20px;font-size:15px;color:var(--muted); }
+  #detail .paper-tab [data-close-paper]:hover { color:var(--fg);background:var(--side-hover); }
+  .reader-parking {
+    position:fixed;top:0;right:110vw;visibility:hidden;overflow:hidden;
+    pointer-events:none;contain:strict;
+  }
+  .reader-parking :is(div,section,iframe) { width:100%;height:100%;border:0;display:block; }
+  /* Only collapse organization controls after JS has attached the disclosure. */
+  #reading-panel:not(.show-paper-details) .panel-head :is(.chips-row,.purpose-row,[data-action=reveal],[data-action=delete-paper]) { display:none; }
+  #reading-panel .panel-head { padding:11px 15px 10px;overflow:auto;max-height:44vh;overscroll-behavior:contain; }
+  #reading-panel .title-row { gap:6px;align-items:center; }
+  #reading-panel .title-row h1 { flex:1;min-width:0;line-height:1.4;margin:0 8px 0 2px;letter-spacing:-.02em;overflow-wrap:anywhere; }
+  #reading-panel.show-paper-details h1 { -webkit-line-clamp:unset; }
+  #reading-panel .meta { margin:2px 0 0 34px;font-size:12px;line-height:17px; }
+  #reading-panel .title-row :is(.ghost-btn,.icon-btn,.star-btn) {
+    display:inline-flex;align-items:center;justify-content:center;flex:none;
+    min-height:26px;line-height:1.2;white-space:nowrap;margin:0;padding:3px 9px;gap:3px;
+  }
+  #reading-panel .title-row :is(.list-toggle,.star-btn) { min-width:26px;padding-inline:6px; }
+  #reading-panel .title-row .star-btn.on { color:#bf8217; }
+  #reading-panel .title-row button[aria-expanded=true]:not(.list-toggle) {
+    --ctl-fill:var(--accent-soft);--ctl-ink:var(--accent);--ctl-line:var(--accent);
+  }
+  #reading-panel .paper-details svg { width:13px;height:13px; }
+  #reading-panel.show-paper-details .paper-details svg { transform:rotate(180deg); }
+  #reading-panel .action-row { gap:7px;margin-top:8px; }
+  #reading-panel .action-row .seg { max-width:100%; }
+  #reading-panel .action-row .seg button { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+  #reading-panel .action-row :is(.ghost-btn,.ghost-select) { max-width:100%;min-height:26px;line-height:1.25; }
+  #reading-panel .action-row select.ghost-select { max-width:min(164px,100%);text-overflow:ellipsis; }
+  #reading-panel .side-col > .tabs { gap:4px; }
+  @container paper-notes (max-width:395px) {
+    #reading-panel .side-col .tabs .tab { padding-inline:5px; }
+  }
+  @container paper-workspace (max-width:754px) {
+    #reading-panel .panel-head { padding:9px 11px 8px; }
+    #reading-panel .title-row h1 { font-size:15px; }
+    #reading-panel:not(.show-paper-details) [data-action=edit-meta] { display:none; }
+    #reading-panel .action-row { gap:5px; }
+    #reading-panel .action-row select.ghost-select { max-width:min(124px,100%); }
+  }
+  @container paper-workspace (max-width:590px) {
+    #reading-panel .title-row { flex-wrap:wrap;align-items:center; }
+    #reading-panel .title-row h1 { flex:1 1 calc(100% - 95px); }
+    #reading-panel .meta { margin-left:0; }
+    #reading-panel .action-row .grow { display:none; }
+    #reading-panel .panel-head { max-height:39vh; }
+  }
+  /* A wrapped trial notice and title can take the entire pane when the
+     library list sits above it. Let the notice scroll out of the way. */
+  @container paper-workspace (max-width:620px) {
+    #reading-panel:has(> :is(.trial-notice,.deleted-notice,.awaiting-pdf)) {
+      overflow-y:auto;scroll-padding-bottom:72px;
+    }
+    #reading-panel > :is(.trial-notice,.deleted-notice,.awaiting-pdf) {
+      flex:none;overflow-wrap:anywhere;
+    }
+    #reading-panel > .trial-notice { margin:6px 6px 0;gap:6px;padding:8px 10px; }
+    #reading-panel > .trial-notice .grow { display:none; }
+    #reading-panel > .trial-notice button { margin:0;max-width:100%;white-space:normal; }
+    #reading-panel:has(> .awaiting-pdf) > .panel-head { max-height:none;overflow:visible; }
+    #reading-panel > .awaiting-pdf { overflow:visible;padding-inline:8px; }
+    #reading-panel .aw-box { padding:10px; }
+    #reading-panel:has(> :is(.trial-notice,.deleted-notice)) > .paper-workbench { min-height:min(350px,60vh); }
+    #reading-panel:has(> :is(.trial-notice,.deleted-notice)) .panel-split { overscroll-behavior-y:auto; }
+  }
+  @container paper-workspace (max-width:270px) {
+    #reading-panel > .trial-notice button { width:100%; }
+  }
+  #paper-list-pane .library-position {
+    margin:4px 5px 5px;padding:4px 6px 4px 10px;font-size:11.5px;color:var(--muted);
+  }
+  #paper-list-pane .library-position[hidden] { display:none; }
+  #paper-list-pane [data-visible-range] {
+    flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+  }
+  #paper-list-pane .library-position input {
+    width:65px;min-width:0;border-radius:999px;padding:3px 8px;min-height:24px;
+    background-color:var(--desk-control);color:var(--fg);font-size:11.5px;
+  }
+  #paper-list-pane .library-position button {
+    display:grid;place-items:center;min-height:24px;min-width:24px;width:24px;padding:0;margin:0;
+    --ctl-fill:var(--desk-control);--ctl-ink:var(--fg);--ctl-line:var(--desk-line);
+  }
+  @container library-list (max-width:224px) {
+    #paper-list-pane .library-position { flex-wrap:wrap;justify-content:flex-end; }
+    #paper-list-pane [data-visible-range] { flex-basis:100%; }
+    #paper-list-pane .library-position input { flex:1; }
+  }
+}
+@media screen and (prefers-color-scheme:dark) {
+  html[data-appearance=system] #paper_list.virtual-papers .tags .row-star.on,
+  html[data-appearance=system] #reading-panel .title-row .star-btn.on { color:#ffda78; }
+}
+@media screen {
+  html:is([data-appearance=dark],[data-appearance=black]) #paper_list.virtual-papers .tags .row-star.on,
+  html:is([data-appearance=dark],[data-appearance=black]) #reading-panel .title-row .star-btn.on { color:#ffda78; }
+}
+@media screen and (min-width:651px) {
+  body.app.list-collapsed [data-resize-pane=papers] { display:none; }
+  @container paper-workspace (min-width:555px) and (max-width:620px) {
+    #reading-panel .panel-split { flex-direction:row;overflow:hidden;gap:0; }
+    #reading-panel .panel-split .pdf-col { flex:0 0 clamp(248px,var(--pdf-w,55%),calc(100% - 254px));width:auto;height:auto;min-height:0; }
+    #reading-panel:not(.pdf-hidden) .split-handle { display:block; }
+    #reading-panel .side-col { flex:1;width:auto;min-width:0;min-height:0; }
+    #reading-panel .side-scroll { overflow-y:auto; }
+  }
+}
+@media (max-width:650px),(max-height:525px) {
+  #paper-list-pane .library-position { display:none; }
+}
+/* Size for the embedded reader's own viewport. Allow full labels to wrap
+   together with the zoom controls on narrow readers and translated UIs. */
+@media screen and (max-width:510px) {
+  body.bare .reader-main .reader-bar { column-gap:4px;padding-inline:6px; }
+  body.bare .reader-bar button.ghost-btn { padding-inline:6px; }
+  body.bare .reader-bar button.icon-btn { min-width:24px;padding-inline:4px; }
+  body.bare .reader-bar .zoom-label { min-width:32px; }
+  body.bare .reader-bar .page-ind input { width:43px; }
+}
+@media screen and (max-width:414px) {
+  body.bare .reader-main .reader-bar { justify-content:center; }
+  body.bare .reader-bar .grow { display:none; }
+  body.bare .reader-bar .page-ind { margin-inline-end:auto; }
+  body.bare .reader-bar #zoom_out { margin-left:auto; }
+}
+@media screen and (forced-colors:none) and (prefers-contrast:no-preference) {
+  html:not([data-reduce-glass]) #paper-list-pane .list-head #status_filter {
+    -webkit-appearance:none;appearance:none;
+    background:linear-gradient(45deg,transparent 42%,var(--muted) 44% 64%,transparent 66%) right 12px center / 5px 6px no-repeat,
+      linear-gradient(-45deg,transparent 42%,var(--muted) 44% 64%,transparent 66%) right 8px center / 5px 6px no-repeat,
+      var(--sheet-glint),var(--desk-control);
+  }
+}
+@media (forced-colors:active) {
+  #detail .paper-tab.is-active, #paper_list.virtual-papers > .paper-row:is(.selected,.multi) { border-color:Highlight; }
+}
+
+/* The single-paper view keeps its original geometry. */
+#library-selection [data-study-open][hidden] { display:none; }
+#library-selection [data-study-open] { color:var(--accent);font-weight:600; }
+#library-selection { flex-wrap:wrap; }
+#detail .reading-tabs .study-tabs-open {
+  flex:none; margin:0 0 0 auto; padding:4px 11px; height:28px; min-height:0;
+  white-space:nowrap; font-size:12px; color:var(--accent); border-radius:999px;
+}
+
+/* Paper titles and the current main PDF are controlled by the outer panes. */
+body.bare .study-reader .reader-bar :is(.reader-title,.version-select) { display:none; }
+body.bare .study-reader .reader-bar { margin:4px; padding:4px 6px; gap:4px; }
+body.bare .study-reader .reader-bar :is(.ghost-btn,.icon-btn) { margin:0; font-size:12px; min-height:26px; }
+body.bare .study-reader .reader-bar .ghost-btn { padding:3px 7px; }
+body.bare .study-reader .reader-bar :is(.page-ind,.zoom-label) { font-variant-numeric:tabular-nums; }
+@media (max-width:475px) {
+  body.bare .study-reader .reader-bar { justify-content:center; }
+  body.bare .study-reader .reader-bar .grow { display:none; }
+}

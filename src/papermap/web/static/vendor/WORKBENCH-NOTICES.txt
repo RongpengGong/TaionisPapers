@@ -1,0 +1,19 @@
+PaperMap workbench offline assets
+
+@xterm/xterm 6.0.0 and @xterm/addon-fit 0.11.0
+https://github.com/xtermjs/xterm.js
+Unmodified distribution bundles, MIT. See xterm/LICENSE and xterm/LICENSE-addon-fit.
+
+@lobehub/icons-static-svg 1.107.0
+https://github.com/lobehub/lobe-icons
+Selected SVGs in agents/ excluding pi-acp.svg, MIT. See agents/LICENSE.
+
+pi-acp.svg from the Agent Client Protocol registry
+https://cdn.agentclientprotocol.com/registry/v1/latest/pi-acp.svg
+https://github.com/agentclientprotocol/registry
+Registry distributed under Apache-2.0. See agents/LICENSE-registry.
+
+Logos and product names identify the associated tools and belong to their respective owners.
+No affiliation or endorsement is implied. On macOS, where available, PaperMap reads artwork
+directly from the corresponding installed applications. Those applications and native artwork
+are not bundled. The workbench does not download assets at runtime.

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% import "_candidate_translation.html" as translation with context %}
+{% block title %}{{ _("科研情报") }} · Taionis Papers{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/signals.css?v={{ static_v }}">{% endblock %}
+{% macro mark(item) %}
+<button class="ghost-btn" type="button" data-mark="{{ item.token }}" data-on="{{ 0 if item.read else 1 }}">
+  {{ _("标为未读") if item.read else _("我看过了") }}</button>
+{% endmacro %}
+{% macro bars(values) %}
+{% set peak = values|max or 1 %}
+<span class="sig-bars" role="img" aria-label="{{ values|join(' · ') }}" title="{{ values|join(' · ') }}">{% for n in values %}<i style="height:{{ (100*n/peak)|round(2) }}%" title="{{ n }}"></i>{% endfor %}</span>
+{% endmacro %}
+{% block content %}
+<div class="sig-page" data-project="{{ s.pid }}" id="signals">
+  <header class="tr-head sig-row"><h1>{{ _("科研情报") }}</h1><span class="grow"></span>
+    {% if s.pid %}<a class="ghost-btn" href="/memory?project={{ s.pid }}">{{ _("科研记忆") }}</a>{% endif %}
+    <a class="ghost-btn" href="/tracking">{{ _("新文献") }} ↗</a></header>
+  <form method="get" class="sig-row sig-filter">
+    <select name="project" aria-label="{{ _('研究项目') }}">
+      <option value="0">{{ _("整个文献库") }}</option>
+      {% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if p.id == s.pid }}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <select name="clock" aria-label="{{ _('时间依据') }}">
+      <option value="found">{{ _("首次发现") }}</option>
+      <option value="published" {{ 'selected' if s.clock == 'published' }}>{{ _("发表日期") }}</option>
+    </select>
+    <select name="days" aria-label="{{ _('统计周期') }}">{% for d in intervals %}<option value="{{ d }}" {{ 'selected' if d == s.days }}>{{ _("{n} 天", n=d) }}</option>{% endfor %}</select>
+    <select name="watch" aria-label="{{ _('追踪主题') }}"><option value="0">{{ _("全部主题") }}</option>
+      {% for w in s.topics %}<option value="{{ w.id }}" {{ 'selected' if w.id == s.watch }}>{{ w.label }}</option>{% endfor %}
+    </select>
+    <div class="sig-filter-actions">
+      <label class="small"><input type="checkbox" name="read" value="1" {{ 'checked' if s.include_read }}><span>{{ _("显示已读") }}</span></label>
+      <button type="submit">{{ _("应用筛选") }}</button>
+    </div>
+  </form>
+  <p class="muted small">{{ _("只统计本机已有记录。同一主题下同一候选只计一次，多个主题间可重叠。") }}
+    {{ _("首次发现按入库日期统计，批量补查会造成高峰。") if s.clock=='found' else _("仅统计有完整发表日期的候选。") }}
+    {% if s.pid %}{{ _("项目范围包括引用项目论文、命中关联学科或证据缺口的候选。") }}{% endif %}
+  </p>
+  <div class="sig-split">
+    <div>
+      <section class="card sig-lead">
+        <div><span class="muted small">{{ s.current }} — {{ s.today }}</span>
+          <div class="sig-stat">{{ s.total }}<span>{{ _("篇候选") }}</span></div>
+          <span class="small">{{ _("上期") }} {{ s.prior }}　{{ _("变化") }} {{ "%+d"|format(s.total-s.prior) }}</span>
+        </div>
+        <div>{{ bars(s.series) }}<div class="muted small">{{ _("最近六期，右侧为本期") }}</div></div>
+      </section>
+      <section class="card sig-topics">
+        <h2>{{ _("主题趋势") }}</h2>
+        {% for w in s.topics %}
+        <a href="?project={{ s.pid }}&amp;days={{ s.days }}&amp;clock={{ s.clock }}&amp;watch={{ w.id if s.watch!=w.id else 0 }}&amp;read={{ 1 if s.include_read else 0 }}" class="sig-topic {{ 'on' if w.id==s.watch }}">
+          <span>{{ w.label }}{% if w.recent %}<small>{{ _("新订阅") }}</small>{% endif %}</span>{{ bars(w.series) }}
+          <strong>{{ w.now }}</strong><span class="{{ 'sig-up' if w.change>0 else 'muted' }}">{{ "%+d"|format(w.change) }}</span>
+        </a>
+        {% else %}<p class="muted">{{ _("这个时间段还没有订阅命中。") }}</p>{% endfor %}
+      </section>
+      <p class="muted small">{{ _("数量变化反映本机订阅覆盖情况，不能代表整个学科的发表趋势。") }}</p>
+    </div>
+    <div>
+      {% set names = {'version':_("PDF 版本有变化"),'gap':_("可能补上证据缺口"),'opposes':_("判断后新增相反摘录"),'update':_("模型提出的变化待核对")} %}
+      <section class="card">
+        <div class="sig-row"><h2>{{ _("证据变化") }} · {{ s.unread }}</h2><span class="grow"></span><a href="/review">{{ _("待审核") }} ↗</a></div>
+        <p class="muted small">{{ _("按项目显示，跨时间段保留。标为已读不会修改证据或采纳模型建议。") }}</p>
+        {% for a in s.alerts %}
+        <article class="sig-item {{ 'seen' if a.read }}"><small>{{ names[a.kind] }} · {{ a.stamp[:10] }}</small>
+          <a href="{{ a.url }}">{{ a.title }}</a><div class="muted small">{{ a.detail }}</div>
+          <div class="sig-row">{{ mark(a) }}{% if a.qid %}<a href="/evidence?question={{ a.qid }}">{{ _("研究问题") }} ↗</a>{% endif %}</div></article>
+        {% else %}<p class="muted">{{ _("没有待查看的证据变化。") }}</p>{% endfor %}
+      </section>
+      <section class="card">
+        <h2>{{ _("本期优先阅读") }}</h2>
+        <p class="muted small">{{ _("按引用、关注作者、缺口和学科命中排序。先取前 200 篇，显示其中最多 20 篇。") }}</p>
+        {{ translation.status(brief=true) }}
+        {% for c in s.candidates %}
+        <article class="sig-item sig-paper {{ 'seen' if c.read }}" data-cand="{{ c.id }}">
+          <small>{{ c.day }} · {{ c.journal or '—' }}{% if c.is_preprint %} · {{ _("预印本") }}{% endif %}</small>
+          <a href="/tracking?candidate={{ c.id }}#cand-{{ c.id }}">{{ c.title }}</a>
+          {{ translation.title(c) }}
+          {{ translation.abstract(c) }}
+          <div class="sig-row sig-bottom">
+            {% for n,label in [(c.refs,_("引用库内论文")),(c.gaps,_("证据缺口")),(c.authors,_("关注的作者")),(c.fields,_("学科"))] %}
+              {% if n %}<span class="badge soft">{{ label }} × {{ n }}</span>{% endif %}
+            {% endfor %}
+            <span class="grow"></span>{{ mark(c) }}
+          </div>
+        </article>
+        {% else %}<p class="muted">{{ _("没有匹配项") }}</p>{% endfor %}
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/signals.js?v={{ static_v }}"></script>
+{% if tr_lang %}<script src="/static/candidate-translation.js?v={{ static_v }}"></script>{% endif %}
+{% endblock %}

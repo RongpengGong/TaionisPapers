@@ -71,9 +71,7 @@ MIN_SUMMARY_FACTS = 3
 
 
 def ensure_schema(registry: Registry) -> None:
-    with registry._lock:  # noqa: SLF001
-        registry.conn.executescript(SCHEMA)
-        registry.conn.commit()
+    registry.ensure_schema(SCHEMA)
 
 
 def settings(config) -> dict:
@@ -178,6 +176,19 @@ def _note_questions(text: str) -> list[str]:
     return out
 
 
+def _papers_with_notes(registry):
+    """Check user files outside the DB lock; keep the intermediate rows bounded."""
+    cursor = 0
+    end = registry.one("SELECT max(id) FROM papers")[0] or 0
+    while cursor < end:
+        rows = registry.query("SELECT id,title,first_author,year,kb_path FROM papers WHERE id>? AND id<=? "
+                              "AND kb_path IS NOT NULL AND status!='ignored' ORDER BY id LIMIT 256", (cursor, end))
+        if not rows:
+            break
+        yield from rows
+        cursor = rows[-1]["id"]
+
+
 def activity(config, registry: Registry, start: datetime, end: datetime) -> dict:
     """Everything the user did between start and end (local datetimes). No model calls."""
     from .library import notes_path
@@ -220,22 +231,24 @@ def activity(config, registry: Registry, start: datetime, end: datetime) -> dict
                  "AND judgment_at >= ? AND judgment_at < ?", (s, e))]
     notes, note_questions = [], []
     lo, hi = start.timestamp(), end.timestamp()
-    for r in registry.query("SELECT id, title, first_author, year, kb_path FROM papers "
-                            "WHERE kb_path IS NOT NULL AND status!='ignored'"):
+    knowledge_dir = config.knowledge_dir
+    for r in _papers_with_notes(registry):
         try:
-            f = notes_path(config.knowledge_dir, r["kb_path"])
+            f = notes_path(knowledge_dir, r["kb_path"])
             mt = f.stat().st_mtime
-        except (OSError, ValueError):
-            continue
-        if lo <= mt < hi:
+            if not lo <= mt < hi:
+                continue
             text = f.read_text("utf-8", errors="replace")
-            notes.append({"paper_id": r["id"], "title": r["title"], "label": _paper_label(r)})
-            note_questions += [{"text": q, "paper_id": r["id"], "label": _paper_label(r), "origin": "note"}
-                               for q in _note_questions(text)]
+        except (OSError, ValueError):
+            # A user or sync client can move one note between stat and read.
+            continue
+        notes.append({"paper_id": r["id"], "title": r["title"], "label": _paper_label(r)})
+        note_questions += [{"text": q, "paper_id": r["id"], "label": _paper_label(r), "origin": "note"}
+                           for q in _note_questions(text)]
     from . import notecards
 
     jots = []
-    for j in notecards.list_jots(config.knowledge_dir):  # library-wide jots (随笔)
+    for j in notecards.list_jots(knowledge_dir):  # library-wide jots (随笔)
         try:
             when = datetime.fromisoformat(j["updated"]).timestamp()
         except ValueError:

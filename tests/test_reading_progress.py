@@ -25,7 +25,10 @@ def test_reader_progress_lifecycle(config, registry, pdfs):
 
     at = time.time_ns() // 1000
     payload = {"csrf": _token(web), "at": at, "page": 1, "offset": 0.46}
-    post = lambda **override: web.post(api + "/progress", json=payload | override)
+
+    def post(**override):
+        return web.post(api + "/progress", json=payload | override)
+
     assert post(csrf="").status_code == 403
     for invalid in ({"page": 2}, {"page": -1}, {"offset": 1.2}, {"offset": True}, {"at": "now"}):
         assert post(**invalid).status_code == 422
@@ -87,6 +90,14 @@ function reader(embedded, storage = new Map()) {
   return {els, root, viewport, document, window, progress, posts};
 }
 const store = new Map(), preview = reader(true,store);
+const cold = reader(true);
+cold.progress.restore({page:0, offset:0, at:2});
+assert.equal(cold.viewport.scrollTop,0);
+assert.equal(cold.progress.at,2);
+cold.root.dataset.resumeAt = 3;
+cold.progress.restore({page:0, offset:0, at:2});
+assert.equal(cold.viewport.scrollTop,560);
+assert.equal(cold.progress.at,3);
 preview.progress.restore(); preview.progress.start();
 assert.equal(preview.viewport.scrollTop,560);
 preview.viewport.on.scroll();

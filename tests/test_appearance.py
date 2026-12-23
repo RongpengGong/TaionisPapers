@@ -8,6 +8,20 @@ from .test_web import _token
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
 
 
+def test_sidebar_links_have_visible_icon_geometry(config, registry):
+    import re
+
+    pipe, _ = make_pipeline(config, registry)
+    with TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765") as client:
+        for route in ("/", "/settings"):
+            sidebar = client.get(route).text.split("<aside ", 1)[1].split("</aside>", 1)[0]
+            assert re.search(r'<svg class="ic"[^>]*>', sidebar)
+            assert not re.search(r'<svg class="ic"[^>]*>\s*</svg>', sidebar)
+            if route == "/":
+                marks = sidebar.split('href="/reading-marks"', 1)[1].split("</a>", 1)[0]
+                assert '<path ' in marks
+
+
 def test_white_mode_and_background_picture(config, registry):
     pipe, _ = make_pipeline(config, registry)
     c = TestClient(create_app(config, registry, pipe), base_url="http://127.0.0.1:8765")

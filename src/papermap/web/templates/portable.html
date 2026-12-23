@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ _("完整备份与迁移") }} · Taionis Papers{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/portable.css?v={{ static_v }}">{% endblock %}
+{% block content %}
+<div id="transfer">
+  <header class="row"><a href="/settings?section=backup">‹ {{ _("备份与恢复") }}</a><span class="grow"></span>
+    <button type="button" class="secondary" id="pt-inspect">{{ _("文献库体检") }}</button></header>
+  <h1>{{ _("完整备份与迁移") }}</h1>
+  <div class="pt-job card" id="pt-job" hidden>
+    <b id="pt-title" role="status"></b>
+    <progress id="pt-bar"></progress>
+    <div id="pt-result"></div>
+  </div>
+  <div class="pt-grid">
+    <section class="card">
+      <h2>{{ _("创建加密备份") }}</h2>
+      <p>{{ _("打包数据库、整个知识库、已登记的 PDF、笔记、对话、回收站、分类表和研究记录。写完后会逐项回读校验。") }}</p>
+      <p class="muted small">{{ _("知识库目录") }} <code>{{ source }}</code></p>
+      <p class="muted small">{{ _("备份位置") }} <code>{{ folder }}</code></p>
+      <label>{{ _("设置迁移密码") }}<input type="password" maxlength="1024" id="pt-pass" autocomplete="new-password" placeholder="{{ _('至少 12 个字符') }}"></label>
+      <label>{{ _("再次输入密码") }}<input type="password" maxlength="1024" id="pt-confirm" autocomplete="new-password"></label>
+      <p class="muted small">{{ _("请另行保存密码。Taionis Papers 不保存密码，遗失后无法恢复。") }}</p>
+      <button type="button" id="pt-create">{{ _("创建并校验") }}</button>
+    </section>
+    <section class="card">
+      <h2>{{ _("从迁移包恢复") }}</h2>
+      <p>{{ _("只打开自己信任的 .pmap 文件。恢复会建立独立文献库，原库保留。") }}</p>
+      <label for="pt-folder">{{ _("迁移包所在文件夹") }}</label>
+      <div class="pt-line"><input id="pt-folder" type="text" autocomplete="off" placeholder="{{ folder }}">
+        <button type="button" class="ghost-btn small" data-pick-folder="pt-folder" data-pick-replace>{{ _("选择文件夹…") }}</button>
+        <button type="button" class="secondary small" id="pt-list">{{ _("刷新") }}</button>
+      </div>
+      <div class="pt-line"><select id="pt-archive" aria-label="{{ _('迁移包') }}"></select>
+        <button type="button" class="ghost-btn small" id="pt-show">{{ _("显示位置") }}</button>
+      </div>
+      <label>{{ _("迁移密码") }}<input type="password" maxlength="1024" id="pt-unlock" autocomplete="off"></label>
+      <div class="pt-line">
+        <button type="button" id="pt-verify" class="secondary">{{ _("只校验") }}</button>
+        <button type="button" id="pt-restore">{{ _("恢复为新库") }}</button>
+      </div>
+    </section>
+  </div>
+  <section class="card">
+    <h2>{{ _("本机文献库") }}</h2>
+    <div id="pt-libraries"></div>
+    <p class="small muted">{{ _("下次启动时才切换。恢复副本不继承登录凭据、模型密钥、设备配对和工作台文件夹授权。请在新库里重新配置模型、监视文件夹和自动追踪。") }}</p>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/portable.js?v={{ static_v }}"></script>{% endblock %}

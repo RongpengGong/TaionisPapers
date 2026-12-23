@@ -119,7 +119,7 @@ class JsApi:
 
     def open_workbench(self, path: str = "/workbench") -> bool:
         """The workbench gets its own window (CLAUDE.md §20); a second call brings it back."""
-        return _own_window("workbench", "Taionis Papers · 工作台", path, (1440, 900), (960, 600))
+        return _own_window("workbench", "Taionis Papers · 工作台", path, (1440, 900), (960, 600), keep=True)
 
     def open_meetings(self, path: str = "/meetings") -> bool:
         """Meetings are a chat window of their own; calling it again keeps the open chat."""
@@ -183,6 +183,39 @@ def import_files(paths: list[str], imported_dir: Path, handle: Callable[[Path], 
     if saved:
         threading.Thread(target=lambda: [handle(x) for x in saved], daemon=True).start()
     return len(saved)
+
+
+def _monitor_mac_windows():
+    """Track an active, unoccluded key window across the library and other views."""
+    import AppKit as A
+
+    from . import perfmon
+
+    center = A.NSNotificationCenter.defaultCenter()
+
+    def changed(notification):
+        name = notification.name()
+        if name in (A.NSWindowDidResignKeyNotification, A.NSApplicationDidResignActiveNotification):
+            perfmon.set_foreground(False)
+            return
+        # A window can stay key on another Space or behind another window.
+        # App Nap coalesces timers there. Read AppKit state only on its thread.
+        app = A.NSApp()
+        key = app.keyWindow() if app is not None and app.isActive() else None
+        perfmon.set_foreground(bool(key is not None and key.occlusionState() & A.NSWindowOcclusionStateVisible))
+
+    observers = [center.addObserverForName_object_queue_usingBlock_(name, None, None, changed)
+                 for name in (A.NSWindowDidBecomeKeyNotification, A.NSWindowDidResignKeyNotification,
+                              A.NSWindowDidChangeOcclusionStateNotification,
+                              A.NSApplicationDidBecomeActiveNotification, A.NSApplicationDidResignActiveNotification)]
+    perfmon.set_foreground(False)  # includes login launches with a hidden window
+
+    def stop():
+        for observer in observers:
+            center.removeObserver_(observer)
+        perfmon.set_foreground(True)
+
+    return stop
 
 
 def _install_mac_delegate() -> None:
@@ -267,8 +300,10 @@ def run(cfg, reg, pipe, background: bool, start_page: str = "/") -> int:
 
     _state["on_files"] = lambda paths: import_files(paths, cfg.imported_dir, pipe.handle_path)
     _state["base"] = base
+    stop_monitor = None
     if sys.platform == "darwin":
         _install_mac_delegate()
+        stop_monitor = _monitor_mac_windows()
 
     window = webview.create_window(
         "Taionis Papers", base + start_page, width=1320, height=860, min_size=(900, 600),
@@ -323,6 +358,8 @@ def run(cfg, reg, pipe, background: bool, start_page: str = "/") -> int:
     def shutdown():
         _state["quitting"] = True
         server.should_exit = True
+        if stop_monitor is not None:
+            stop_monitor()
         watcher.stop()
         if tray_icon is not None:
             tray_icon.stop()

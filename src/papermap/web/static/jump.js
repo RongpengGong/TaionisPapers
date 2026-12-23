@@ -2,7 +2,7 @@
 (() => {
   const t = s => (window.t ? window.t(s) : s);
   const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const KIND = { page: "页面", paper: "论文", field: "学科", question: "问题", tool: "工具", handbook: "手册", ai: "AI" };
+  const KIND = { page: "页面", paper: "论文", field: "学科", question: "问题", tool: "工具", handbook: "手册", action: "操作", ai: "AI" };
   // The last row always offers the instruction to the AI that operates PaperMap (CLAUDE.md §21).
   const aiItem = q => (q && window.pmOperate ? [{ kind: "ai", label: t("让 AI 做：") + q, hint: t("先列操作单，你点执行才改"), text: q }] : []);
   function pages() {
@@ -16,11 +16,15 @@
   }
 
   let closeDialog = null;
-  function open() {
-    if (closeDialog) return;
+  function open(commands = false) {
+    if (closeDialog || document.querySelector?.("dialog[open]")) return;
+    window.pmCloseWelcome?.();
+    const commandsOnly = commands === true && !!window.pmQuickActions;
+    const actions = window.pmQuickActions?.() || [];
+    const previous = document.activeElement;
     const root = document.createElement("div");
     root.className = "jump";
-    root.innerHTML = `<div class="jump-box" role="dialog" aria-label="${esc(t("快速跳转"))}"><input type="search" placeholder="${esc(t("跳转到页面、论文、学科、研究问题…"))}" autocomplete="off">`
+    root.innerHTML = `<div class="jump-box" role="dialog" aria-label="${esc(commandsOnly ? t("快捷操作") : t("快速跳转"))}"><input type="search" placeholder="${esc(commandsOnly ? t("搜索快捷操作…") : t("跳转到页面、论文、学科、研究问题…"))}" autocomplete="off">`
       + `<ul class="jump-list"></ul><div class="jump-foot">${esc(t("↑↓ 选择 · ↩ 打开 · Esc 关闭"))}</div></div>`;
     document.body.appendChild(root);
     const input = root.querySelector("input"), list = root.querySelector(".jump-list"), navigation = pages();
@@ -31,12 +35,14 @@
       request?.abort(); request = null;
       enterPending = false;
     }
-    function close() { cancel(); root.remove(); closeDialog = null; }
+    function close() { cancel(); root.remove(); closeDialog = null; previous?.focus?.({preventScroll:true}); }
     closeDialog = close;
     function go(i) {
       const it = items[i]; if (!it) return;
       close();
-      if (it.kind === "ai") window.pmOperate(it.text); else location.href = it.url;
+      if (it.kind === "ai") window.pmOperate(it.text);
+      else if (window.pmOpenDestination) window.pmOpenDestination(it);
+      else location.href = it.url;
     }
     function draw(waiting = false) {
       list.innerHTML = items.length ? items.map((it, i) => `<li class="${i === sel ? "on" : ""}" data-i="${i}"><span class="jump-kind">${esc(t(KIND[it.kind] || it.kind))}</span>`
@@ -65,7 +71,10 @@
       // Retire the previous results on input, not when the next debounce expires.
       cancel();
       const low = input.value.trim().toLowerCase();
-      items = low && !e.isComposing ? [...navigation.filter(p => p.label.toLowerCase().includes(low) || p.url.includes(low)), ...aiItem(input.value.trim())] : [];
+      const matching = actions.filter(p => (p.label + " " + p.keywords).toLowerCase().includes(low));
+      if (commandsOnly) { items = matching; sel = 0; draw(); return; }
+      items = low && !e.isComposing ? [...navigation.filter(p => p.label.toLowerCase().includes(low) || p.url.includes(low)),
+        ...matching.filter(m => !navigation.some(p => p.label === m.label)), ...aiItem(input.value.trim())] : [];
       sel = 0; draw(true);
       if (!e.isComposing) timer = setTimeout(search, 120);
     }
@@ -93,7 +102,7 @@
     root.addEventListener("mousedown", e => { if (e.target === root) close(); });
     list.addEventListener("click", e => { const li = e.target.closest("li[data-i]"); if (li) go(+li.dataset.i); });
     input.focus();
-    search();
+    if (commandsOnly) update({}); else search();
   }
   document.addEventListener("keydown", e => {
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); closeDialog ? closeDialog() : open(); }
