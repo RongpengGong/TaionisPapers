@@ -187,7 +187,8 @@ def create(config, registry, password, progress=None):
                 raise ArchiveError(vault.CHANGED)
             writer.finish(dict(version=__version__, stamp=stamp, counts=counts, pdfs=pdfs, settings=_settings(config)))
         partial.chmod(0o600)
-        with partial.open("rb") as f:
+        # Windows needs a writable handle for the final flush. Never truncate the archive.
+        with partial.open("r+b" if os.name == "nt" else "rb") as f:
             os.fsync(f.fileno())
         result = verify(partial, password, progress)
         if target.exists():

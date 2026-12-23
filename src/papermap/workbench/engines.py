@@ -260,6 +260,9 @@ def environment(config, engine: str, *, library: bool = True) -> dict[str, str]:
             "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", *prefix.get(engine, ())}
     env = {k: v for k, v in os.environ.items() if k in keys}
     env.setdefault("PATH", os.defpath)
+    if os.name == "nt":
+        # Python agents read and write UTF-8 over the same pipes as other agents.
+        env["PYTHONUTF8"] = "1"
     if library:
         env["PATH"] = str(shim_dir(config)) + os.pathsep + env["PATH"]
         if not getattr(sys, "frozen", False):

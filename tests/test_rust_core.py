@@ -1,6 +1,7 @@
 """Parity across Rust/library ownership and source-only compatibility mode."""
 from __future__ import annotations
 
+import os
 import random
 import sqlite3
 import struct
@@ -32,7 +33,8 @@ def store(request, tmp_path, monkeypatch):
         request.getfixturevalue("core")
     else:
         monkeypatch.setenv("PAPERMAP_DISABLE_NATIVE", "1")
-    with closing(Registry(tmp_path / "资料 #1?.db")) as reg:
+    filename = "资料 #1%.db" if os.name == "nt" else "资料 #1?.db"
+    with closing(Registry(tmp_path / filename)) as reg:
         assert bool(reg._core) == (request.param == "rust")
         yield reg
 

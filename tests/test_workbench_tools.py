@@ -134,7 +134,7 @@ def test_text_preview_and_tree_stay_inside_project(local, tmp_path):
     root = tmp_path / "source"
     root.mkdir()
     (root / "scripts").mkdir()
-    (root / "scripts" / "例.rs").write_text("fn main() {}\n")
+    (root / "scripts" / "例.rs").write_bytes(b"fn main() {}\n")
     (root / "doc.md").write_text("# Test\n\n<img src=x onerror=alert(1)><script>external()</script>")
     (root / "doc.html").write_text('<meta http-equiv=refresh content="0;url=https://invalid"><p>hello</p>'
                                     '<iframe src="https://invalid"></iframe><a href="/api/">click</a>')
@@ -180,7 +180,7 @@ def test_project_tool_scope_limits_and_conflicts(tmp_path):
     root = tmp_path / "folder"
     root.mkdir()
     source = root / "notes.md"
-    source.write_text("test\nsecond\n")
+    source.write_bytes(b"test\nsecond\n")
     (root / ".hidden").write_text("private")
     (root / "out").symlink_to(tmp_path)
     authorized = []
@@ -191,7 +191,7 @@ def test_project_tool_scope_limits_and_conflicts(tmp_path):
             source.write_text("changed meanwhile")
         return True
 
-    tools = ProjectTools([str(root)], {"PATH": os.defpath}, authorize, lambda: True)
+    tools = ProjectTools([str(root)], {"PATH": os.defpath, "PYTHONUTF8": "1"}, authorize, lambda: True)
     read = "fs/read_text_file"
     write = "fs/write_text_file"
     for path in ["../other", ".hidden", "out/foo", str(tmp_path / "other"), "notes.md\0"]:

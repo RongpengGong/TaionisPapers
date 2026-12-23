@@ -25,8 +25,10 @@ def test_parallel_writers_stage_complete_independent_files(tmp_path, monkeypatch
 
     def publish(source, destination):
         assert source.parent == destination.parent == tmp_path
-        snapshots[source] = source.read_text(encoding="utf-8")
-        gate.wait(10)
+        # A Windows sharing violation retries replace on the same staged file.
+        if source not in snapshots:
+            snapshots[source] = source.read_text(encoding="utf-8")
+            gate.wait(10)
         return replace(source, destination)
 
     monkeypatch.setattr(Path, "replace", publish)

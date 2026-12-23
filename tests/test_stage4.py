@@ -121,9 +121,10 @@ def test_autostart_command_for_packaged_app(monkeypatch, tmp_path):
 
     from papermap import autostart
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", "/Applications/Taionis Papers.app/Contents/MacOS/Taionis Papers")
+    executable = tmp_path / "Taionis Papers.app" / "Contents" / "MacOS" / "Taionis Papers"
+    monkeypatch.setattr(sys, "executable", str(executable))
     cmd = autostart.command(tmp_path / "config.yaml")
-    assert cmd[0].endswith("MacOS/Taionis Papers") and cmd[-2:] == ["app", "--background"]
+    assert cmd[0] == str(executable) and cmd[-2:] == ["app", "--background"]
 
 
 def test_companion_autostart_points_to_desktop(tmp_path, monkeypatch):

@@ -375,7 +375,8 @@ class Catalog:
         if base in ("text", "zcode"):
             return {"config": [], "defaults": {}, "count": 0, "error": "unsupported"}
         identity = (base, argv[0]) if base in ("codex", "claude") else (base, *argv)
-        start = time.monotonic()
+        # A forced refresh can occur within the same coarse Windows clock tick.
+        start = time.perf_counter()
         with self.guard:
             lock = self.locks.setdefault(identity, threading.Lock())
         with lock:
@@ -390,7 +391,7 @@ class Catalog:
                 raw["defaults"] = engines.defaults(base, raw["config"], env)
                 if not raw["count"] and not raw.get("error"):
                     raw["error"] = "empty"
-                self.cache[identity] = time.monotonic(), raw
+                self.cache[identity] = time.perf_counter(), raw
             options = filtered(self.config, raw["config"], agy_quick=base == "agy" and raw.get("source") == "live")
             if options is raw["config"]:
                 return raw
