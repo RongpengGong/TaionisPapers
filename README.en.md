@@ -10,9 +10,9 @@ Formerly **PaperMap**. Existing libraries still open from `~/PaperMap`. Back up 
 
 [中文](README.md) · [User guide](docs/USAGE.en.md) · [Release notes](https://github.com/RongpengGong/TaionisPapers/releases) · [Report an issue](https://github.com/RongpengGong/TaionisPapers/issues)
 
-![Taionis Papers reader showing the Scanpy PDF alongside an English paper card with the takeaway, research question and methods.](docs/assets/screenshots/reader-en.jpg)
+![Research memory links a question to supporting, conflicting and unverified evidence.](docs/assets/screenshots/memory-en.png)
 
-*Keep a methods paper open beside its card. Select a passage to ask a question about it, or save the passage and its page number as evidence for your draft.*
+*In this 1.0.2 demo, a finding in sample A did not replicate in sample B. The researcher kept both results and flagged sampling density for review. Select an excerpt to revisit its source page.*
 
 **Explore by task**　[Collect and screen](#discover) · [Read and annotate](#read) · [Organise a project](#organise) · [Write and check](#write) · [Work with AI](#collaborate) · [Pair a device](#pair)
 
@@ -46,6 +46,10 @@ For a single-cell methods journal club, choose a screening lens for that topic. 
 <a id="read"></a>
 
 ## Read the paper and keep the evidence
+
+![Taionis Papers reader showing the Scanpy PDF alongside an English paper card with the takeaway, research question and methods.](docs/assets/screenshots/reader-en.jpg)
+
+*Keep a methods paper open beside its card. Select a passage to ask a question about it, or save the passage and its page number as evidence for your draft.*
 
 | Question while reading | What you can do |
 | --- | --- |

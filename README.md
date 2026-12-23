@@ -10,9 +10,9 @@
 
 [English](README.en.md) · [使用指南](docs/USAGE.md) · [版本更新](https://github.com/RongpengGong/TaionisPapers/releases) · [报告问题](https://github.com/RongpengGong/TaionisPapers/issues)
 
-![Taionis Papers 桌面阅读器。左侧是 Scanpy 论文的 PDF，右侧是包含结论、研究问题和方法的中文卡片。](docs/assets/screenshots/reader-zh.jpg)
+![科研记忆把同一研究问题下的支持证据、反例和待核对项连在一起。](docs/assets/screenshots/memory-zh.png)
 
-*读方法论文时，把 PDF 和卡片并排打开。想追问某个结论，可以选中原文问 AI；值得在稿件中引用的段落，可以连同页码保存为证据。*
+*1.0.2 演示数据。样本 A 中的差异在样本 B 中没有复现。研究者把两条结果留在同一个问题下，并把取样密度列为待核对项。选中摘录即可回到原文页。*
 
 **按任务看图**　[收集与筛选](#discover) · [精读与摘录](#read) · [项目与知识库](#organise) · [写作与核对](#write) · [AI 协作](#collaborate) · [移动配对](#pair)
 
@@ -46,6 +46,10 @@
 <a id="read"></a>
 
 ## 读原文、看图，留下能找回的证据
+
+![Taionis Papers 桌面阅读器。左侧是 Scanpy 论文的 PDF，右侧是包含结论、研究问题和方法的中文卡片。](docs/assets/screenshots/reader-zh.jpg)
+
+*读方法论文时，把 PDF 和卡片并排打开。想追问某个结论，可以选中原文问 AI；值得在稿件中引用的段落，可以连同页码保存为证据。*
 
 | 阅读时遇到的问题 | 在 Taionis Papers 里怎么做 |
 | --- | --- |
