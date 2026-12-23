@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("设置 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("设置 - Taionis Papers") }}{% endblock %}
 {% block content_class %}settings-content{% endblock %}
 {% block content %}
 <div class="settings-shell">
@@ -10,7 +10,7 @@
     </div>
     <button type="submit" id="settings_save" form="settings">{{ _("保存设置") }}</button>
   </header>
-  {% if welcome %}<div class="notice ok"><strong>{{ _("欢迎使用 PaperMap") }}</strong>{{ _("。先连接模型，再到「导入与文件夹」选择 PDF 来源。论文文本会发送到所选服务商。") }}</div>{% endif %}
+  {% if welcome %}<div class="notice ok"><strong>{{ _("欢迎使用 Taionis Papers") }}</strong>{{ _("。先连接模型，再到「导入与文件夹」选择 PDF 来源。论文文本会发送到所选服务商。") }}</div>{% endif %}
   {% if saved %}<div class="notice ok" role="status">{{ _("设置已保存。") }}</div>{% endif %}
 <form method="post" action="/settings" id="settings">
 <input type="hidden" name="csrf" id="csrf" value="{{ csrf }}">
@@ -61,7 +61,7 @@
         <details class="account-help">
           <summary>{{ _("登录与用量说明") }}</summary>
           {% if pid == 'chatgpt_plan' %}
-          <p>{{ _("在系统浏览器中完成 OpenAI 授权后，PaperMap 会使用该账号的套餐或余额。") }}<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">{{ _("管理 ChatGPT 用量") }}</a></p>
+          <p>{{ _("在系统浏览器中完成 OpenAI 授权后，Taionis Papers 会使用该账号的套餐或余额。") }}<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">{{ _("管理 ChatGPT 用量") }}</a></p>
           {% elif pid == 'antigravity_acp' %}
           <p>{{ _("使用本机 Antigravity CLI 登录 Google 账号，完成后回到这里选择模型。") }} <a href="https://antigravity.google/docs/getting-started?tab=cli" target="_blank" rel="noopener">{{ _("安装官方 Antigravity CLI") }}</a></p>
           {% else %}
@@ -258,7 +258,7 @@
 <section class="settings-panel" data-settings-panel="backup" aria-label="{{ _("备份与恢复") }}" {% if settings_section != 'backup' %}hidden{% endif %}>
   <input type="hidden" name="backup_form" value="1">
   <p class="muted small">{{ _("备份只包含") }}<strong>{{ _("数据库和设置") }}</strong>{{ _("：阅读状态、星标、分组、批注、证据摘录、研究问题、提问记录、分类结果，以及 config.yaml 和你改过的分类表。卡片、笔记和 PDF 副本在知识库文件夹（") }}<code>{{ kb_dir }}</code>{{ _("）里，") }}<strong>{{ _("不在备份里") }}</strong>{{ _("；要整库迁移或备份它们，请用「知识库位置」或直接拷贝整个文件夹。ChatGPT 等订阅的登录凭据不备份，恢复后需要重新登录。") }}</p>
-  <p><label class="inline"><input type="checkbox" name="backup_enabled" value="1" {{ 'checked' if backup_cfg.enabled }}> {{ _("每天自动备份（PaperMap 开着时检查；关机几天后再打开会马上补一份）") }}</label></p>
+  <p><label class="inline"><input type="checkbox" name="backup_enabled" value="1" {{ 'checked' if backup_cfg.enabled }}> {{ _("每天自动备份（Taionis Papers 开着时检查；关机几天后再打开会马上补一份）") }}</label></p>
   <div class="row">
     <label class="grow">{{ _("保留最近几份自动备份") }}<input type="number" min="1" max="365" name="backup_keep" value="{{ backup_cfg.keep }}"></label>
     <label class="grow">{{ _("备份位置（留空") }} = {{ _("数据文件夹里的 backups）") }}<input type="text" id="backup_dir" name="backup_dir" value="{{ backup_cfg.dir }}" placeholder="{{ data_dir }}/backups"></label>
@@ -308,7 +308,7 @@
 <section class="settings-panel" data-settings-panel="import" aria-label="{{ _("导入与文件夹") }}" {% if settings_section != 'import' %}hidden{% endif %}>
   <p><a class="ghost-btn" href="/zotero">{{ _("从 Zotero 导入…") }}</a> <span class="muted small">{{ _("带入 PDF、分组、标签和笔记，不改动 Zotero 的数据。") }}</span></p>
   <label for="inbox_dirs">{{ _("自动导入文件夹（可选，每行一个）") }}</label>
-  <p class="muted small">{{ _("放进这些文件夹的 PDF 会自动导入，例如 Zotero 的存储目录或下载文件夹。原文件不会被移动或修改。也可以直接把 PDF 拖进 PaperMap 窗口。更改自动导入目录后，重启 PaperMap 即可生效。") }}</p>
+  <p class="muted small">{{ _("放进这些文件夹的 PDF 会自动导入，例如 Zotero 的存储目录或下载文件夹。原文件不会被移动或修改。也可以直接把 PDF 拖进 Taionis Papers 窗口。更改自动导入目录后，重启 Taionis Papers 即可生效。") }}</p>
   <textarea id="inbox_dirs" name="inbox_dirs" rows="3">{{ inbox_text|keep }}</textarea>
   <button type="button" class="secondary" data-pick-folder="inbox_dirs">{{ _("选择文件夹…") }}</button>
   <label for="exclude_dirs">{{ _("永不处理的子文件夹名（逗号分隔）") }}</label><input type="text" id="exclude_dirs" name="exclude_dirs" value="{{ exclude_dirs }}">
@@ -317,7 +317,7 @@
   <h3>{{ _("新文献追踪") }}</h3>
   <input type="hidden" name="tracking_form" value="1">
   {% set trk = cfg.tracking or {} %}
-  <p><label class="check"><input type="checkbox" name="tracking_enabled" value="1" {{ 'checked' if trk.enabled is not defined or trk.enabled }}> {{ _("每天自动检查新文献（PaperMap 打开时检查；关机几天后会从上次成功的位置补查）") }}</label></p>
+  <p><label class="check"><input type="checkbox" name="tracking_enabled" value="1" {{ 'checked' if trk.enabled is not defined or trk.enabled }}> {{ _("每天自动检查新文献（Taionis Papers 打开时检查；关机几天后会从上次成功的位置补查）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_digest" value="1" {{ 'checked' if trk.digest is not defined or trk.digest }}> {{ _("每周发一次简报：本周最值得读的 5 篇（系统通知 + 「新文献」页顶部）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_model_rank" value="1" {{ 'checked' if trk.model_rank is not defined or trk.model_rank }}> {{ _("用主模型给得分最高的 30 篇精排并写一句理由（每次检查约 1 次模型调用）") }}</label></p>
   <p><label class="check"><input type="checkbox" name="tracking_translate" value="1" {{ 'checked' if trk.translate is not defined or trk.translate }}> {{ _("自动翻译候选的题目和摘要（用「翻译服务」的默认服务；只发送公开的题目和摘要）") }}</label></p>
@@ -384,9 +384,9 @@
 </section>
 
 <section class="settings-panel" data-settings-panel="application" aria-label="{{ _("后台运行") }}" {% if settings_section != 'application' %}hidden{% endif %}>
-  <h3>{{ _("退出 PaperMap") }}</h3>
+  <h3>{{ _("退出 Taionis Papers") }}</h3>
   <p class="muted">{{ _("关闭后台监听和网页。正在处理的论文下次启动时会从断点继续。") }}</p>
-  <form method="post" action="/shutdown" data-confirm-message="{{ _("确定退出 PaperMap？") }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">{{ _("退出 PaperMap") }}</button></form>
+  <form method="post" action="/shutdown" data-confirm-message="{{ _("确定退出 Taionis Papers？") }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ghost">{{ _("退出 Taionis Papers") }}</button></form>
 </section>
 </div>
 {% endblock %}

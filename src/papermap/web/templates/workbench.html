@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("工作台 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("工作台 - Taionis Papers") }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/workbench.css?v={{ static_v }}">{% endblock %}
 {% block content_class %}wb-content{% endblock %}
 {% block content %}
@@ -23,7 +23,7 @@
       </select></label>
       <div class="wb-engine-options" data-engine-options></div>
       <label class="small wb-check"><input type="checkbox" name="auto_approve" checked> {{ _("在这些文件夹里自动执行，不逐条确认") }}</label>
-      <p class="small muted">{{ _("文件夹里的文件内容会发给所选引擎的模型服务商。每次提问前 PaperMap 会给文件夹拍快照，可以撤销 AI 的改动。文献库只能查询，不会被修改。") }}</p>
+      <p class="small muted">{{ _("文件夹里的文件内容会发给所选引擎的模型服务商。每次提问前 Taionis Papers 会给文件夹拍快照，可以撤销 AI 的改动。文献库只能查询，不会被修改。") }}</p>
       <div class="wb-row"><button type="submit">{{ _("新建") }}</button><button type="button" class="secondary" data-cancel>{{ _("取消") }}</button><span class="err-text small" data-err></span></div>
     </form>
     <section id="wb_project_panel" hidden>

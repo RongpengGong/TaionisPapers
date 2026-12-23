@@ -79,7 +79,7 @@ def _parse(folder: Path, source: str) -> Skill | None:
                and not any(part in ("tests", "evals", "test") for part in p.relative_to(folder).parts)]
     if scripts:
         sk.supported = False
-        sk.reason = f"需要运行脚本（{', '.join(sorted({p.name for p in scripts})[:3])}），PaperMap 不执行技能里的代码"
+        sk.reason = f"需要运行脚本（{', '.join(sorted({p.name for p in scripts})[:3])}），Taionis Papers 不执行技能里的代码"
     return sk
 
 
@@ -157,7 +157,7 @@ def default_skill_id(config: Config, skills: dict[str, Skill]) -> str | None:
 def require_skill(config: Config, skill_id: str) -> Skill:
     skill = discover(config).get(skill_id)
     if skill is None:
-        raise ValueError("请选择已安装且可运行的 PaperMap 技能。")
+        raise ValueError("请选择已安装且可运行的 Taionis Papers 技能。")
     if not skill.supported:
         raise ValueError(skill.reason)
     return skill

@@ -60,7 +60,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "base_url": "https://api.openai.com/v1", "protocol": "responses",
         "docs_url": "https://developers.openai.com/siwc/token-sharing-open-source",
         "models": {}, "default_model": "", "json_mode": False, "no_temperature": True,
-        "note": "在系统浏览器授权 PaperMap 使用套餐，再获取账号可用的模型。",
+        "note": "在系统浏览器授权 Taionis Papers 使用套餐，再获取账号可用的模型。",
     },
     "claude_cli": {
         "label": "Claude 订阅（Claude Code）", "group": "subscription",
@@ -140,7 +140,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "key_url": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys",
         "docs_url": "https://bigmodel.cn/pricing",
         "models": {}, "default_model": "",
-        "note": "按量付费。GLM Coding Plan 只在官方指定的编程工具里抵扣套餐，在 PaperMap 里调用会扣账户余额。",
+        "note": "按量付费。GLM Coding Plan 只在官方指定的编程工具里抵扣套餐，在 Taionis Papers 里调用会扣账户余额。",
     },
     "dashscope": {
         "label": "阿里云百炼（通义千问）", "group": "api",

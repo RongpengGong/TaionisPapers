@@ -178,9 +178,9 @@ class ChatGPTAuth:
                     # This listener belongs to exactly one attempt. A cancelled
                     # listener can still finish an already accepted request.
                     ok = owner._callback(params, expected_attempt=pending)
-                    text = ("ChatGPT 登录完成。请回到 PaperMap。" if ok else
-                            "ChatGPT 登录未完成。请回到 PaperMap 查看原因并重新登录。")
-                    body = ("<!doctype html><meta charset=utf-8><title>PaperMap</title><p>" + text + "</p>").encode()
+                    text = ("ChatGPT 登录完成。请回到 Taionis Papers。" if ok else
+                            "ChatGPT 登录未完成。请回到 Taionis Papers 查看原因并重新登录。")
+                    body = ("<!doctype html><meta charset=utf-8><title>Taionis Papers</title><p>" + text + "</p>").encode()
                     self.send_response(200 if ok else 400)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
@@ -431,7 +431,7 @@ class ChatGPTAuth:
         with self._lock, _file_lock(self.lock_path):
             record = _read_json(self.credentials_path)
             if PLAN_SCOPE not in record.get("scopes", []):
-                raise ChatGPTAuthError("scope_missing", "请先登录并授权 PaperMap 使用 ChatGPT 套餐。")
+                raise ChatGPTAuthError("scope_missing", "请先登录并授权 Taionis Papers 使用 ChatGPT 套餐。")
             force_refresh = rejected_token is not None and record.get("access_token") == rejected_token
             if not force_refresh and _number(record.get("expires_at")) > time.time() + REFRESH_MARGIN:
                 return record["access_token"]
@@ -495,7 +495,7 @@ class ChatGPTAuth:
             self._phase, self._last_error = "signed_out", None
         return {"ok": True, "remote_revocation_confirmed": confirmed,
                 "message": "已退出 ChatGPT 登录。" if confirmed else
-                "已退出本机登录；未确认远程撤销，可在 ChatGPT 设置中断开 PaperMap。"}
+                "已退出本机登录；未确认远程撤销，可在 ChatGPT 设置中断开 Taionis Papers。"}
 
     def close(self) -> None:
         self.cancel()

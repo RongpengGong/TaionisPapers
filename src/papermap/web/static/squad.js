@@ -6,7 +6,7 @@
   const L = JSON.parse(document.getElementById("sq_labels").textContent);
   const $ = s => document.getElementById(s);
   const esc = s => { const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
-  const who = k => L.members[k] || (k === "user" ? t("你") : k === "system" ? "PaperMap" : k);
+  const who = k => L.members[k] || (k === "user" ? t("你") : k === "system" ? "Taionis Papers" : k);
   let after = 0, tasks = [], timer = null, filter = "", lastStatus = "";
   const live = window.pmSquadLive;
   let where = null;  // task key -> column at the last draw (null before the first one: nothing animates then)

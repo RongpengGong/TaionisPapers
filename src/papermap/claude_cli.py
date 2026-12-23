@@ -299,9 +299,9 @@ class ClaudeCliClient:
                     raise OSError("no terminal")
                 subprocess.Popen([terminal[0], terminal[1], *command], cwd=Path.home(), env=env)
         except (OSError, subprocess.SubprocessError):
-            return {"ok": False, "message": "无法打开系统终端，请自行在终端运行 claude auth login，再回到 PaperMap 刷新状态。"}
+            return {"ok": False, "message": "无法打开系统终端，请自行在终端运行 claude auth login，再回到 Taionis Papers 刷新状态。"}
         self._invalidate()
-        return {"ok": True, "message": "已打开官方登录终端。完成登录后回到 PaperMap 刷新状态。"}
+        return {"ok": True, "message": "已打开官方登录终端。完成登录后回到 Taionis Papers 刷新状态。"}
 
     def logout(self) -> dict:
         """Explicitly signs out the shared official CLI, without touching tokens."""

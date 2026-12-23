@@ -149,7 +149,7 @@
     {% from "_note_stream.html" import note_stream %}
     {{ note_stream("/paper/" ~ p.id ~ "/notes/card", "/paper/" ~ p.id ~ "/notes/card/delete", "../../attachments/", note_draft, note_cards,
                    _("还没有笔记。读到和你研究相关的点、疑问、想法，就记一条；写完点「结束这条」，下次再写是新的一张。")) }}
-    <p class="muted small note-foot">{{ _("每张卡片都存在这篇论文文件夹的笔记文件里，PaperMap 永远不会改写你的内容。跨论文的想法可以记到") }} <a href="/notes">{{ _("随笔") }}</a>{{ _("。") }}</p>
+    <p class="muted small note-foot">{{ _("每张卡片都存在这篇论文文件夹的笔记文件里，Taionis Papers 永远不会改写你的内容。跨论文的想法可以记到") }} <a href="/notes">{{ _("随笔") }}</a>{{ _("。") }}</p>
     {% if lazy_reading %}<div data-reading-fragment="backlinks"></div>{% else %}{% include "_paper_backlinks.html" %}{% endif %}
   </div>
   {% endif %}

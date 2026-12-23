@@ -1,12 +1,14 @@
-# PaperMap
+# <img src="src/papermap/web/static/icon.png" width="56" align="center" alt=""> Taionis Papers
 
-**本地文献库、PDF 阅读器和研究写作工具，适用于 macOS 和 Windows。** 在 PaperMap 里，你可以从一篇新论文开始，把值得引用的原句和图表留在研究问题下。几个月后写稿，仍能从一句话回到当时读过的那一页。
+原名 **PaperMap**。已有文献库仍保存在 `~/PaperMap`，无需迁移。旧版下载包中的应用仍叫 `PaperMap.app` 或 `PaperMap.exe`。
 
-**下载桌面版**　[Mac · Apple Silicon](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-Windows.zip)
+**本地文献库、PDF 阅读器和研究写作工具，适用于 macOS 和 Windows。** 在 Taionis Papers 里，你可以从一篇新论文开始，把值得引用的原句和图表留在研究问题下。几个月后写稿，仍能从一句话回到当时读过的那一页。
 
-[English](README.en.md) · [使用指南](docs/USAGE.md) · [版本更新](https://github.com/RongpengGong/PaperMap/releases) · [报告问题](https://github.com/RongpengGong/PaperMap/issues)
+**下载桌面版**　[Mac · Apple Silicon](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-Windows.zip)
 
-![PaperMap 桌面阅读器。左侧是 Scanpy 论文的 PDF，右侧是包含结论、研究问题和方法的中文卡片。](docs/assets/screenshots/reader-zh.jpg)
+[English](README.en.md) · [使用指南](docs/USAGE.md) · [版本更新](https://github.com/RongpengGong/TaionisPapers/releases) · [报告问题](https://github.com/RongpengGong/TaionisPapers/issues)
+
+![Taionis Papers 桌面阅读器。左侧是 Scanpy 论文的 PDF，右侧是包含结论、研究问题和方法的中文卡片。](docs/assets/screenshots/reader-zh.jpg)
 
 *读方法论文时，把 PDF 和卡片并排打开。想追问某个结论，可以选中原文问 AI；值得在稿件中引用的段落，可以连同页码保存为证据。*
 
@@ -16,7 +18,7 @@
 
 ## 找到值得读的论文
 
-- **把已有文献带进来。** 拖入 PDF，监听下载目录或 Zotero 的 `storage` 文件夹，也可以粘贴 DOI、PMID、PMCID、arXiv 编号或一段参考文献，或导入 BibTeX、RIS。PaperMap 识别重复文献，寻找开放获取全文。暂时拿不到 PDF 的论文也能先收录，之后再补文件。
+- **把已有文献带进来。** 拖入 PDF，监听下载目录或 Zotero 的 `storage` 文件夹，也可以粘贴 DOI、PMID、PMCID、arXiv 编号或一段参考文献，或导入 BibTeX、RIS。Taionis Papers 识别重复文献，寻找开放获取全文。暂时拿不到 PDF 的论文也能先收录，之后再补文件。
 - **看懂一篇新论文为什么出现在这里。** 新文献追踪覆盖 OpenAlex、PubMed、bioRxiv 和 medRxiv。每张卡说明它引用了哪篇库内论文、命中了哪个研究缺口或关注项。**推荐分**用于排序；启用 AI 视角后，还会显示独立的 **0–10 分 AI 评分**和理由。换个研究问题，同一篇论文值得读的原因也会不同。
 - **先试读，再收进正式库。** 在「试读区」读 PDF、记笔记、做标注，决定收录时一起带进正式文献库。积累了许多候选时，可按当前视角预览低于门槛的论文，再确认移入「不感兴趣」。
 
@@ -43,7 +45,7 @@
 
 ## 读原文、看图，留下能找回的证据
 
-| 阅读时遇到的问题 | 在 PaperMap 里怎么做 |
+| 阅读时遇到的问题 | 在 Taionis Papers 里怎么做 |
 | --- | --- |
 | 这篇到底研究了什么？ | 论文卡片把研究问题、设计、样本、方法、发现和局限放在同一页。可以编辑卡片、查看历史版本，或用阅读技能另做一次精读。 |
 | 这段英文或这张图怎么理解？ | 原文和译文逐段对照，全文翻译中断后可续跑。可划词翻译、就选区或图片问 AI，并沿回答里的页码回查。在 macOS 上，扫描 PDF 可用本机 OCR 辅助阅读。 |
@@ -132,7 +134,7 @@
 
 ## 写稿时逐句核对引用
 
-在「写作」里选定一组论文，按主题生成带出处的段落，缺失的证据单独列出。已有稿件也能从这里接上：将 Word 文档交给「引用核对」，PaperMap 会把稿件中的句子与库内被引论文匹配，列出支持、部分支持、未找到依据或相反的结果。点原句和页码回到 PDF，自己决定保留表述、缩小结论还是换一篇引用。
+在「写作」里选定一组论文，按主题生成带出处的段落，缺失的证据单独列出。已有稿件也能从这里接上：将 Word 文档交给「引用核对」，Taionis Papers 会把稿件中的句子与库内被引论文匹配，列出支持、部分支持、未找到依据或相反的结果。点原句和页码回到 PDF，自己决定保留表述、缩小结论还是换一篇引用。
 
 写作结果可导出为 Word 或 Markdown，参考文献可导出 BibTeX 或 RIS。
 
@@ -177,7 +179,7 @@
 
 ## 安装后先试一篇
 
-1. **安装。** Mac 退出旧版，解压后将 `PaperMap.app` 移入「应用程序」，更新时选择替换。Windows 解压整个 ZIP，在文件夹中运行 `PaperMap.exe`，桌面窗口需要 Edge WebView2。[安装说明](docs/USAGE.md#安装)
+1. **安装。** Mac 退出旧版，解压后将 `Taionis Papers.app` 移入「应用程序」，更新时选择替换。Windows 解压整个 ZIP，在文件夹中运行 `TaionisPapers.exe`，桌面窗口需要 Edge WebView2。[安装说明](docs/USAGE.md#安装)
 2. **打开一篇论文。** 拖入自己的 PDF；想先看看效果，可点「导入示例论文」，把六篇开放获取论文加入单独分组。
 3. **试用 AI 阅读。** 在「设置 → AI 服务 → 模型与账号」连接支持的订阅或 API，测试连接后打开论文卡片。读一段原文，再选中它提问，或保存第一条证据笔记。界面支持简中、繁中、英文、德文，卡片等生成内容的语言可单独设置。
 
@@ -201,8 +203,8 @@
 需要 Python 3.10 或更高版本。在激活的虚拟环境中运行：
 
 ```bash
-git clone https://github.com/RongpengGong/PaperMap.git
-cd PaperMap
+git clone https://github.com/RongpengGong/TaionisPapers.git
+cd TaionisPapers
 python -m pip install -e ".[dev,desktop]"
 papermap
 ```
@@ -213,7 +215,7 @@ papermap
 
 ## 赞助
 
-PaperMap 是利用业余时间开发的个人项目，免费开源。如果它帮你省下了时间，欢迎请作者喝杯咖啡，支持后续开发 ☕
+Taionis Papers 是利用业余时间开发的个人项目，免费开源。如果它帮你省下了时间，欢迎请作者喝杯咖啡，支持后续开发 ☕
 
 <table align="center">
   <tr>

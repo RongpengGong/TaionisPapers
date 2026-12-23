@@ -1,9 +1,11 @@
-# PaperMap usage guide (details)
+# Taionis Papers usage guide (details)
+
+Previously **PaperMap**. Existing libraries stay in `~/PaperMap`. Older downloads still contain `PaperMap.app` or `PaperMap.exe`.
 
 [← Back to README](../README.en.md) · [中文](USAGE.md)
 
 
-PaperMap runs on your own computer. Drop paper PDFs into a folder and it will:
+Taionis Papers runs on your own computer. Drop paper PDFs into a folder and it will:
 
 1. **Detect new papers** – read the DOI, verify it with Crossref / OpenAlex, and skip duplicates (renamed or moved copies, preprint vs. published version);
 2. **Write a paper card** – one-sentence takeaway, study design, methods and software, key findings, limitations;
@@ -11,20 +13,20 @@ PaperMap runs on your own computer. Drop paper PDFs into a folder and it will:
 4. **Build a knowledge map** – one page per field with key papers, common tools, method progress and conflicting results between papers;
 5. **Spot new directions** – when something does not fit the taxonomy, it collects a few papers, asks whether to create a new field, and writes a **study handbook**.
 
-Everything is plain Markdown that opens in [Obsidian](https://obsidian.md), but you can also just use PaperMap's built-in web pages.
+Everything is plain Markdown that opens in [Obsidian](https://obsidian.md), but you can also just use Taionis Papers's built-in web pages.
 
-> **Privacy**: the text of each new paper (title, abstract, key sections) is sent to **the AI provider you choose** (e.g. DeepSeek). PDFs in excluded sub-folders (default `_private`, `drafts`) are never read or sent. PaperMap ships with no keys and sends nothing to its author.
+> **Privacy**: the text of each new paper (title, abstract, key sections) is sent to **the AI provider you choose** (e.g. DeepSeek). PDFs in excluded sub-folders (default `_private`, `drafts`) are never read or sent. Taionis Papers ships with no keys and sends nothing to its author.
 
 ## Install
 
-**Download (recommended for non-programmers):** on macOS drag `PaperMap.app` into Applications and open it; on Windows double-click `PaperMap\PaperMap.exe`. On macOS, if you see "cannot verify developer", allow it under System Settings → Privacy & Security, and allow access to Documents/Downloads if asked. PaperMap opens its own window (with a Dock icon). Closing the window keeps it watching your import folders in the background; click the Dock icon or open the app again to bring the window back. Quit with ⌘Q.
+**Download (recommended for non-programmers):** on macOS drag `Taionis Papers.app` into Applications and open it; on Windows double-click `TaionisPapers\TaionisPapers.exe`. On macOS, if you see "cannot verify developer", allow it under System Settings → Privacy & Security, and allow access to Documents/Downloads if asked. Taionis Papers opens its own window (with a Dock icon). Closing the window keeps it watching your import folders in the background; click the Dock icon or open the app again to bring the window back. Quit with ⌘Q.
 
 **With Python ≥ 3.10:** `pip install .` (or `uv tool install .`) in the source folder, then run `papermap`.
 
 ## First use
 
-1. **Connect a model** in Settings → AI services → Models and accounts. For a ChatGPT plan, select **Continue with ChatGPT**, authorize plan usage in the system browser, select an available model and its reasoning effort, then save. For a Claude subscription, install Claude Code on your computer and click **Sign in with official Claude Code**. Claude Code opens a browser from the terminal. Return to Settings after signing in and the account status refreshes automatically. Choose a model and reasoning effort, then click **Test connection** to send that model a short test message. Usage follows your local Claude Code account. For metered Anthropic API usage, select **Anthropic Claude API** separately and enter your API key. [Claude Code setup](https://code.claude.com/docs/en/setup). For an **Antigravity subscription**, install the official Antigravity CLI (`agy`), select this provider and sign in with Google. Choose a model and reasoning effort from the CLI catalog, or keep the current CLI model. Test the connection, then save to use it for chat, paper cards and translations that use the main model. [Antigravity CLI setup](https://antigravity.google/docs/getting-started?tab=cli). Each subscription remembers its own choice. The default option uses the model’s normal behavior. PaperMap sends the paper text through the selected service. See [ChatGPT plan eligibility](https://developers.openai.com/siwc/quickstart). For API access, choose *DeepSeek official* and paste a key from <https://platform.deepseek.com/api_keys>, or *Custom* with Base URL, key, protocol (OpenAI Chat Completions / OpenAI Responses / Anthropic Messages / Gemini API) and model name. Click **Test connection**, then save.
-2. **Inbox folder** – open Settings → Library → Import and folders. The default is `~/PaperMap/inbox`. You can point it at Zotero's storage folder (`~/Zotero/storage`) – PaperMap only reads, never moves or renames files – or your downloads folder. Several folders are allowed.
+1. **Connect a model** in Settings → AI services → Models and accounts. For a ChatGPT plan, select **Continue with ChatGPT**, authorize plan usage in the system browser, select an available model and its reasoning effort, then save. For a Claude subscription, install Claude Code on your computer and click **Sign in with official Claude Code**. Claude Code opens a browser from the terminal. Return to Settings after signing in and the account status refreshes automatically. Choose a model and reasoning effort, then click **Test connection** to send that model a short test message. Usage follows your local Claude Code account. For metered Anthropic API usage, select **Anthropic Claude API** separately and enter your API key. [Claude Code setup](https://code.claude.com/docs/en/setup). For an **Antigravity subscription**, install the official Antigravity CLI (`agy`), select this provider and sign in with Google. Choose a model and reasoning effort from the CLI catalog, or keep the current CLI model. Test the connection, then save to use it for chat, paper cards and translations that use the main model. [Antigravity CLI setup](https://antigravity.google/docs/getting-started?tab=cli). Each subscription remembers its own choice. The default option uses the model’s normal behavior. Taionis Papers sends the paper text through the selected service. See [ChatGPT plan eligibility](https://developers.openai.com/siwc/quickstart). For API access, choose *DeepSeek official* and paste a key from <https://platform.deepseek.com/api_keys>, or *Custom* with Base URL, key, protocol (OpenAI Chat Completions / OpenAI Responses / Anthropic Messages / Gemini API) and model name. Click **Test connection**, then save.
+2. **Inbox folder** – open Settings → Library → Import and folders. The default is `~/PaperMap/inbox`. You can point it at Zotero's storage folder (`~/Zotero/storage`) – Taionis Papers only reads, never moves or renames files – or your downloads folder. Several folders are allowed.
 3. **Add PDFs** – sub-folders are scanned too. Large batches (5+ papers by default) wait for you to confirm a cost estimate on the home page; interrupted runs resume where they stopped.
 
 ## Pages
@@ -33,13 +35,13 @@ Papers · Knowledge map (blue = method, orange = topic, grey = paper) · Fields 
 
 Your own notes ("Relevance to me" in cards, "My notes" in field pages and handbooks) are never overwritten.
 
-Use **继续阅读** in the library to return to your last reading position. To collect evidence across papers, select a passage in the PDF reader, click **摘到证据笔记**, and choose or create a research question. You can record whether the passage supports or challenges your interpretation, or flag it for review. You can also keep evidence from an AI answer: in 问 AI or a meeting, click the ❝ button after a page number, or **存为证据…** below the answer. PaperMap finds the matching sentences in the PDF, and you choose which to save under a research question. Open **证据笔记** in the sidebar and click **定位原文** to see the highlighted passage in its original PDF. You can also export the question and its excerpts as Markdown. Open the evidence comparison for a question to compare sample sources, units of analysis, methods, results and limitations across papers. Click a quotation to check the PDF, then record your assessment and any gaps.
+Use **继续阅读** in the library to return to your last reading position. To collect evidence across papers, select a passage in the PDF reader, click **摘到证据笔记**, and choose or create a research question. You can record whether the passage supports or challenges your interpretation, or flag it for review. You can also keep evidence from an AI answer: in 问 AI or a meeting, click the ❝ button after a page number, or **存为证据…** below the answer. Taionis Papers finds the matching sentences in the PDF, and you choose which to save under a research question. Open **证据笔记** in the sidebar and click **定位原文** to see the highlighted passage in its original PDF. You can also export the question and its excerpts as Markdown. Open the evidence comparison for a question to compare sample sources, units of analysis, methods, results and limitations across papers. Click a quotation to check the PDF, then record your assessment and any gaps.
 
 Use the reader's figure and table selection tool to save a panel or table row with its label and your interpretation. To read an attached supplementary PDF, open the paper's files and logs. From the evidence notebook, a passage or region can be linked to another question with a separate stance and note. When papers under one question name a common dataset accession, open their source passages side by side and record your judgment about sample overlap.
 
 On macOS, scanned pages gain a selectable text layer through Apple Vision on your Mac. Use **识别本页** to recognize a mixed-content page manually. Excerpts from recognized text carry an OCR label so you can check the transcription against the scan.
 
-Under **设置 → AI 服务 → 翻译**, choose the default service for selected text. NiuTrans requires an App ID and API key. Zhipu's free GLM-4.7-Flash model requires a standard model API key. Tencent HY-MT2-Lite uses a Tencent Cloud TokenHub API key for Guangzhou. The settings page links to each provider. You can also choose a service for an individual paper under **翻译全文**. PaperMap saves completed passages and resumes the translation queue when you reopen the app. If a service fails, retry with the same settings to reuse the saved passages.
+Under **设置 → AI 服务 → 翻译**, choose the default service for selected text. NiuTrans requires an App ID and API key. Zhipu's free GLM-4.7-Flash model requires a standard model API key. Tencent HY-MT2-Lite uses a Tencent Cloud TokenHub API key for Guangzhou. The settings page links to each provider. You can also choose a service for an individual paper under **翻译全文**. Taionis Papers saves completed passages and resumes the translation queue when you reopen the app. If a service fails, retry with the same settings to reuse the saved passages.
 
 ### Newer tools
 
@@ -63,11 +65,11 @@ Under **设置 → AI 服务 → 翻译**, choose the default service for select
 
 ## Plugins and local API
 
-Open Skills to choose how PaperMap reads a paper. The list includes the built-in close-reading skill, skills installed for the current PaperMap library, and skills provided by enabled PaperMap plugins. Use Add skill to install a separate copy of a folder containing `SKILL.md`.
+Open Skills to choose how Taionis Papers reads a paper. The list includes the built-in close-reading skill, skills installed for the current Taionis Papers library, and skills provided by enabled Taionis Papers plugins. Use Add skill to install a separate copy of a folder containing `SKILL.md`.
 
 Open Settings → Application → Plugins and API to install the reading-club export template or Python event inspector. Issue a token there to let local tools query papers, import PDFs and subscribe to events. [Plugin guide and examples (Chinese)](../src/papermap/extension_examples/GUIDE.md)
 
-To look up evidence from Claude Code or another local MCP client, create a read-only MCP token on the same settings page. Copy the Streamable HTTP configuration and keep PaperMap open. Ask the client to find excerpts marked as opposing your research question and return their page numbers and links to the original PDF. [Claude Code configuration example (Chinese)](../src/papermap/extension_examples/GUIDE.md#从-claude-code-查询-papermap-证据)
+To look up evidence from Claude Code or another local MCP client, create a read-only MCP token on the same settings page. Copy the Streamable HTTP configuration and keep Taionis Papers open. Ask the client to find excerpts marked as opposing your research question and return their page numbers and links to the original PDF. [Claude Code configuration example (Chinese)](../src/papermap/extension_examples/GUIDE.md#从-claude-code-查询-papermap-证据)
 
 ## Start at login
 

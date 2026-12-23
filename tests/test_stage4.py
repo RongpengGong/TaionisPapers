@@ -121,9 +121,9 @@ def test_autostart_command_for_packaged_app(monkeypatch, tmp_path):
 
     from papermap import autostart
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", "/Applications/PaperMap.app/Contents/MacOS/PaperMap")
+    monkeypatch.setattr(sys, "executable", "/Applications/Taionis Papers.app/Contents/MacOS/Taionis Papers")
     cmd = autostart.command(tmp_path / "config.yaml")
-    assert cmd[0].endswith("MacOS/PaperMap") and cmd[-2:] == ["app", "--background"]
+    assert cmd[0].endswith("MacOS/Taionis Papers") and cmd[-2:] == ["app", "--background"]
 
 
 def test_tray_icon_assets_exist():

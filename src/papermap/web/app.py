@@ -88,7 +88,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
             perfmon.start(config.logs_dir)  # what makes the window stutter: see the status page
             loop_probe = asyncio.get_running_loop().create_task(perfmon.loop_probe())
             appupdate.check_in_background(config)
-            mobile.resume()  # a share that was on when PaperMap quit reopens with the same pairing
+            mobile.resume()  # a share that was on when Taionis Papers quit reopens with the same pairing
             try:  # discussion summaries older versions kept in knowledge/discussions/ become jots, once
                 from .. import notecards as _nc
 
@@ -106,7 +106,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
                 if bench is not None:
                     await run_in_threadpool(bench.shutdown)
 
-    app = FastAPI(title="PaperMap", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(title="Taionis Papers", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_route("/mcp", mcp_api.ReadOnlyEndpoint(registry), methods=["POST", "GET", "DELETE"])
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
@@ -2673,7 +2673,7 @@ def create_app(config: Config, registry: Registry, pipeline: Pipeline) -> FastAP
         Work in progress is resumed on the next start."""
         _check_csrf(csrf, csrf_token)
         threading.Timer(0.5, lambda: os._exit(0)).start()
-        return HTMLResponse("<p style='font-family:sans-serif;padding:40px'>PaperMap 已退出。可以关闭这个页面。</p>")
+        return HTMLResponse("<p style='font-family:sans-serif;padding:40px'>Taionis Papers 已退出。可以关闭这个页面。</p>")
 
     @app.get("/events", response_class=HTMLResponse)
     def events(request: Request):

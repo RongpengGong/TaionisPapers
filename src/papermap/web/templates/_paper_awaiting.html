@@ -17,7 +17,7 @@
       <a href="https://scholar.google.com/scholar?q={{ (p.title or '')|urlencode }}" target="_blank" rel="noopener" data-aw-arm>Google Scholar</a>
       <span class="muted">· {{ _("连学校 VPN 时，出版商页面常能用学校的订阅下载。") }}</span></p>
     <p class="aw-catch small" data-aw-catch>
-      <span data-aw-catch-text>{{ _("在浏览器里下载 PDF 就行：PaperMap 会在「下载」文件夹里认出它（按 PDF 上的 DOI），自动补到这篇，原文件不动。") }}</span>
+      <span data-aw-catch-text>{{ _("在浏览器里下载 PDF 就行：Taionis Papers 会在「下载」文件夹里认出它（按 PDF 上的 DOI），自动补到这篇，原文件不动。") }}</span>
       <button type="button" class="aw-scan-btn" data-aw-scan>{{ _("在下载文件夹里找一找") }}</button>
       {% if not request.state.remote %}<a href="/awaiting">{{ _("所有缺 PDF 的论文 ›") }}</a>{% endif %}</p>
   </div>

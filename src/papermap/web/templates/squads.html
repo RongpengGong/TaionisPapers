@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("成员与小队") }} - PaperMap{% endblock %}
+{% block title %}{{ _("成员与小队") }} - Taionis Papers{% endblock %}
 {% macro model_picker(members, group) %}
   {% if phone_can_run or not request.state.remote %}
   <fieldset class="phone-squad-models" data-model-group="{{ group }}"><legend>{{ _("本次小队的模型") }}</legend>

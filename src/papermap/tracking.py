@@ -819,7 +819,7 @@ def maybe_digest(config, registry: Registry, send=None, force: bool = False) -> 
 
         if digest.weekly_owns_notifications(config):
             send = lambda *_: None  # noqa: E731 - folded into the weekly review's single notification
-    (send or notify.send)("PaperMap · 本周新文献" if config.output_language != "en" else "PaperMap · New this week", body)
+    (send or notify.send)("Taionis Papers · 本周新文献" if config.output_language != "en" else "Taionis Papers · New this week", body)
     registry.log("info", f"Weekly new-literature digest: {len(items)} paper(s)")
     return info
 

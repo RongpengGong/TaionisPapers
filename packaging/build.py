@@ -1,11 +1,11 @@
-"""Build a standalone PaperMap app with PyInstaller.
+"""Build a standalone Taionis Papers app with PyInstaller.
 
     python packaging/build.py
 
-macOS: dist/macos.noindex/PaperMap.app. Keep test builds and staging copies in
-this unindexed directory. Move the final bundle to /Applications/PaperMap.app
+macOS: dist/macos.noindex/Taionis Papers.app. Keep test builds and staging copies in
+this unindexed directory. Move the final bundle to /Applications/Taionis Papers.app
 when installing locally and use the same path for each update.
-Windows: dist/PaperMap/PaperMap.exe.
+Windows: dist/TaionisPapers/TaionisPapers.exe.
 Build on each target OS (PyInstaller does not cross-compile).
 """
 
@@ -21,9 +21,10 @@ def main() -> int:
     dist = ROOT / "dist"
     if sys.platform == "darwin":
         dist = dist / "macos.noindex"
+    name = "Taionis Papers" if sys.platform == "darwin" else "TaionisPapers"
     args = [
         sys.executable, "-m", "PyInstaller", str(ROOT / "packaging" / "launcher.py"),
-        "--name", "PaperMap", "--noconfirm", "--clean", "--onedir",
+        "--name", name, "--noconfirm", "--clean", "--onedir",
         "--paths", str(ROOT / "src"),
         "--collect-data", "papermap",          # templates, static, prompts, taxonomies
         "--add-data", f"{ROOT / 'src/papermap/extension_examples/event-inspector/handler.py'}:papermap/extension_examples/event-inspector",
@@ -44,7 +45,7 @@ def main() -> int:
         args += ["--icon", str(ROOT / "build" / "PaperMap.ico")]
     rc = subprocess.call(args, cwd=ROOT)
     if rc == 0 and sys.platform == "darwin":
-        _patch_info_plist(dist / "PaperMap.app")
+        _patch_info_plist(dist / "Taionis Papers.app")
     return rc
 
 
@@ -64,13 +65,14 @@ def _patch_info_plist(app: Path) -> None:
             "CFBundleTypeName": "PDF document", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
             "LSItemContentTypes": ["com.adobe.pdf"],
         }],
-        "CFBundleDisplayName": "PaperMap",
+        "CFBundleName": "Taionis Papers",
+        "CFBundleDisplayName": "Taionis Papers",
         "CFBundleShortVersionString": __version__,
         "CFBundleVersion": __version__,
-        "NSHumanReadableCopyright": "PaperMap",
-        "NSDocumentsFolderUsageDescription": "PaperMap reads the PDFs in the inbox folders you choose.",
-        "NSLocalNetworkUsageDescription": "PaperMap shares selected papers and reading notes with your paired phone on the same Wi-Fi when you turn on phone sync.",
-        "NSDownloadsFolderUsageDescription": "PaperMap reads the PDFs in the inbox folders you choose.",
+        "NSHumanReadableCopyright": "Taionis Papers",
+        "NSDocumentsFolderUsageDescription": "Taionis Papers reads the PDFs in the inbox folders you choose.",
+        "NSLocalNetworkUsageDescription": "Taionis Papers shares selected papers and reading notes with your paired phone on the same Wi-Fi when you turn on phone sync.",
+        "NSDownloadsFolderUsageDescription": "Taionis Papers reads the PDFs in the inbox folders you choose.",
     })
     with open(info, "wb") as fh:
         plistlib.dump(data, fh)

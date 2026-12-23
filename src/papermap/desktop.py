@@ -119,11 +119,11 @@ class JsApi:
 
     def open_workbench(self, path: str = "/workbench") -> bool:
         """The workbench gets its own window (CLAUDE.md §20); a second call brings it back."""
-        return _own_window("workbench", "PaperMap · 工作台", path, (1440, 900), (960, 600))
+        return _own_window("workbench", "Taionis Papers · 工作台", path, (1440, 900), (960, 600))
 
     def open_meetings(self, path: str = "/meetings") -> bool:
         """Meetings are a chat window of their own; calling it again keeps the open chat."""
-        return _own_window("meetings", "PaperMap · 会议室", path, (1240, 820), (720, 540), keep=True)
+        return _own_window("meetings", "Taionis Papers · 会议室", path, (1240, 820), (720, 540), keep=True)
 
     def open_main(self, path: str) -> bool:
         """A link to the library, followed in the chat window, opens in the main window."""
@@ -271,7 +271,7 @@ def run(cfg, reg, pipe, background: bool, start_page: str = "/") -> int:
         _install_mac_delegate()
 
     window = webview.create_window(
-        "PaperMap", base + start_page, width=1320, height=860, min_size=(900, 600),
+        "Taionis Papers", base + start_page, width=1320, height=860, min_size=(900, 600),
         js_api=JsApi(), hidden=background, text_select=True, background_color="#FFFFFF",
         transparent=app.state.native_glass, vibrancy=app.state.native_glass,
     )
@@ -351,11 +351,11 @@ def _windows_tray(base: str, cfg, quit_app):
         image = Image.open(p).copy()
     from .tray import open_folder
 
-    icon = pystray.Icon("PaperMap", image, "PaperMap", menu=pystray.Menu(
-        pystray.MenuItem(_t(cfg, "打开 PaperMap"), lambda: show_window(), default=True),
+    icon = pystray.Icon("Taionis Papers", image, "Taionis Papers", menu=pystray.Menu(
+        pystray.MenuItem(_t(cfg, "打开 Taionis Papers"), lambda: show_window(), default=True),
         pystray.MenuItem(_t(cfg, "打开知识库文件夹"), lambda: open_folder(cfg.knowledge_dir)),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem(_t(cfg, "退出 PaperMap"), lambda: (icon.stop(), quit_app())),
+        pystray.MenuItem(_t(cfg, "退出 Taionis Papers"), lambda: (icon.stop(), quit_app())),
     ))
     icon.run_detached()
     return icon

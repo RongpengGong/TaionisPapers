@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("从 Zotero 导入 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("从 Zotero 导入 - Taionis Papers") }}{% endblock %}
 {% block content_class %}settings-content{% endblock %}
 {% block content %}
 <div class="settings-shell">
@@ -7,7 +7,7 @@
   <div class="settings-breadcrumb"><a href="/settings?section=import">{{ _("导入与文件夹") }}</a> <span aria-hidden="true">/</span> Zotero</div>
   <h1>{{ _("从 Zotero 导入") }}</h1>
 </div></header>
-<p class="muted">{{ _("PaperMap 读取 Zotero 数据库的一份") }}<strong>{{ _("副本") }}</strong>{{ _("，Zotero 里的文件和数据都不会被修改（Zotero 开着也没关系）。有 PDF 的条目会像拖进来的论文一样处理：识别 DOI、生成卡片、分类；超过") }} {{ 5 }} {{ _("篇时先在首页给出费用估算，等你确认。重复导入不会产生重复。") }}</p>
+<p class="muted">{{ _("Taionis Papers 读取 Zotero 数据库的一份") }}<strong>{{ _("副本") }}</strong>{{ _("，Zotero 里的文件和数据都不会被修改（Zotero 开着也没关系）。有 PDF 的条目会像拖进来的论文一样处理：识别 DOI、生成卡片、分类；超过") }} {{ 5 }} {{ _("篇时先在首页给出费用估算，等你确认。重复导入不会产生重复。") }}</p>
 <form method="get" action="/zotero">
   <label for="zdir_input">{{ _("Zotero 数据目录") }}</label>
   <div class="row">
@@ -33,7 +33,7 @@
 {% if info.without_pdf %}
 <section class="card">
   <h3>{{ _("没有 PDF 的条目（") }}{{ info.without_pdf|length }}）</h3>
-  <p class="muted small">{{ _("PaperMap 需要全文才能生成卡片。在 Zotero 里为它们下载 PDF（右键 → 查找可用的 PDF）后，再回来导入即可。") }}</p>
+  <p class="muted small">{{ _("Taionis Papers 需要全文才能生成卡片。在 Zotero 里为它们下载 PDF（右键 → 查找可用的 PDF）后，再回来导入即可。") }}</p>
   <ul class="small">{% for x in info.without_pdf %}<li>{{ x.title }}{% if x.doi %} · <a target="_blank" rel="noopener" href="https://doi.org/{{ x.doi }}">{{ x.doi }}</a>{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}

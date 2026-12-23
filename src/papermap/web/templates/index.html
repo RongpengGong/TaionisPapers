@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("论文 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("论文 - Taionis Papers") }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/resume.css?v={{ static_v }}">{% endblock %}
 {% block scripts %}<script src="/static/resume.js?v={{ static_v }}"></script><script src="/static/daily-picks.js?v={{ static_v }}"></script>{% endblock %}
 {% block content_class %}split-content{% endblock %}
@@ -29,7 +29,7 @@
     <p class="muted small trial-intro">{{ _("最近 14 天进来的论文都在这里，标签说明它现在在哪、卡在哪一步。") }}</p>
     {% endif %}
     {% if status == 'awaiting_pdf' %}
-    <p class="muted small trial-intro" data-aw-list>{{ _("这些论文还没有 PDF。在浏览器里下载后，PaperMap 会在「下载」文件夹里按 DOI 认出来并自动补上；以前下载过的，可以让它找一遍。") }}
+    <p class="muted small trial-intro" data-aw-list>{{ _("这些论文还没有 PDF。在浏览器里下载后，Taionis Papers 会在「下载」文件夹里按 DOI 认出来并自动补上；以前下载过的，可以让它找一遍。") }}
       <button type="button" class="aw-scan-btn" data-aw-scan>{{ _("在下载文件夹里找一找") }}</button>
       {% if not request.state.remote %}<a class="tidy-link" href="/awaiting">{{ _("一篇接一篇地补…") }}</a>{% endif %}</p>
     {% endif %}
@@ -53,7 +53,7 @@
     <div class="empty-state">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/></svg>
       <h2>{{ _("把 PDF 拖到这里") }}</h2>
-      <p>{{ _("PaperMap 会识别 DOI、生成论文卡片并自动归入学科。也可以点左上角「导入 PDF」，或在设置里添加自动导入文件夹（例如 Zotero 存储目录）。") }}</p>
+      <p>{{ _("Taionis Papers 会识别 DOI、生成论文卡片并自动归入学科。也可以点左上角「导入 PDF」，或在设置里添加自动导入文件夹（例如 Zotero 存储目录）。") }}</p>
     </div>
     {% endif %}
   </section>

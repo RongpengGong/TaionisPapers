@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ _("补 PDF - PaperMap") }}{% endblock %}
+{% block title %}{{ _("补 PDF - Taionis Papers") }}{% endblock %}
 {% block content %}
 {% set total = groups.free|length + groups.other|length %}
 <div class="awq" id="awq">
 <h1>{{ _("补 PDF") }} <span class="muted" data-awq-left>{{ total }}</span></h1>
-<p class="muted small">{{ _("这些论文收进来时没有找到免费的 PDF。先让 PaperMap 再找一遍，剩下的一篇一篇打开出版商页面下载；下载好的 PDF 会自动认出来补到对应的论文。") }}</p>
+<p class="muted small">{{ _("这些论文收进来时没有找到免费的 PDF。先让 Taionis Papers 再找一遍，剩下的一篇一篇打开出版商页面下载；下载好的 PDF 会自动认出来补到对应的论文。") }}</p>
 {% if total %}
 <section class="card awq-auto">
   <div class="awq-step"><b>1</b><div><strong>{{ _("自动再找一遍免费的 PDF") }}</strong>

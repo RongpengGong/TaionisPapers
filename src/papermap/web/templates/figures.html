@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("图片库 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("图片库 - Taionis Papers") }}{% endblock %}
 {% macro qs(over) -%}
 {%- set p = {"scope": scope, "kind": kind, "q": q, "main": main or "", "paper": paper or "", "ref": ref or ""} -%}
 {%- set _x = p.update(over) -%}

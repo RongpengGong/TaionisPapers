@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("引用 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("引用 - Taionis Papers") }}{% endblock %}
 {% block content %}
 <h2>{{ _("引用网络") }}</h2>
 <p class="muted">{{ _("数据来自 OpenAlex（免费），已获取") }} {{ fetched }} {{ _("篇论文的参考文献，每 30 天在后台自动更新。") }}<button type="button" class="ghost-btn" id="cit_refresh">{{ _("立即更新") }}</button></p>
@@ -24,7 +24,7 @@
     </tr>
     {% endfor %}
   </table>
-  <p class="muted small">{{ _("下载这些论文的 PDF 后拖进 PaperMap 即可加入文献库。") }}</p>
+  <p class="muted small">{{ _("下载这些论文的 PDF 后拖进 Taionis Papers 即可加入文献库。") }}</p>
   {% else %}<p class="muted">{{ _("暂时没有。库里论文越多、方向越集中，这里越有用。") }}</p>{% endif %}
 </section>
 

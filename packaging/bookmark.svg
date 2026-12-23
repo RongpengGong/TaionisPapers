@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Taionis family ribbon and a marked research paper. -->
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#092799"/><stop offset=".5" stop-color="#031352"/><stop offset="1" stop-color="#072289"/></linearGradient>
+    <radialGradient id="tl" cx=".15" cy=".15" r=".65"><stop offset="0" stop-color="#1440cc" stop-opacity=".55"/><stop offset="1" stop-color="#011049" stop-opacity="0"/></radialGradient>
+    <radialGradient id="br" cx=".88" cy=".88" r=".6"><stop offset="0" stop-color="#0d34b0" stop-opacity=".5"/><stop offset="1" stop-color="#011049" stop-opacity="0"/></radialGradient>
+    <radialGradient id="tr" cx=".9" cy=".1" r=".55"><stop offset="0" stop-color="#010a33" stop-opacity=".72"/><stop offset="1" stop-color="#010a33" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bl" cx=".1" cy=".9" r=".55"><stop offset="0" stop-color="#010a33" stop-opacity=".72"/><stop offset="1" stop-color="#010a33" stop-opacity="0"/></radialGradient>
+    <linearGradient id="wing" x1=".15" y1=".4" x2=".72" y2=".45"><stop offset="0" stop-color="#fff"/><stop offset=".52" stop-color="#eef4ff"/><stop offset="1" stop-color="#bdd4ff"/></linearGradient>
+    <linearGradient id="stem" x1=".55" y1=".36" x2=".45" y2=".85"><stop offset="0" stop-color="#1632b5"/><stop offset=".46" stop-color="#2270f8"/><stop offset=".86" stop-color="#1ed0ff"/><stop offset="1" stop-color="#35e8ff"/></linearGradient>
+    <linearGradient id="fold" x1=".5" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#0b1b75" stop-opacity=".55"/><stop offset="1" stop-color="#0b1b75" stop-opacity="0"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#06205f"/><stop offset=".55" stop-color="#020b38"/><stop offset="1" stop-color="#04175a"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#35e8ff"/><stop offset=".45" stop-color="#2a63f0"/><stop offset="1" stop-color="#7fa4ff" stop-opacity=".75"/></linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#1e8bff" stop-opacity=".42"/><stop offset="1" stop-color="#1e8bff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1=".5" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".35" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".2"/></linearGradient>
+    <path id="tile" d="M230 0H794C948 0 1024 76 1024 230V794C1024 948 948 1024 794 1024H230C76 1024 0 948 0 794V230C0 76 76 0 230 0Z"/>
+    <clipPath id="clip"><use href="#tile"/></clipPath>
+    <filter id="shadow" x="-.12" y="-.1" width="1.24" height="1.26"><feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#00051a" flood-opacity=".38"/></filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <g transform="translate(100 100) scale(.804688)">
+      <g clip-path="url(#clip)">
+        <rect width="1024" height="1024" fill="url(#base)"/>
+        <rect width="1024" height="1024" fill="url(#tl)"/>
+        <rect width="1024" height="1024" fill="url(#br)"/>
+        <rect width="1024" height="1024" fill="url(#tr)"/>
+        <rect width="1024" height="1024" fill="url(#bl)"/>
+        <rect x="62" y="62" width="900" height="900" rx="178" fill="#000628" fill-opacity=".34" stroke="#5a86ff" stroke-opacity=".22" stroke-width="4"/>
+        <g transform="translate(20 -34) scale(.842)">
+          <path d="M135 378 234 269Q255 246 286 246H680L470 378Z" fill="url(#wing)"/>
+          <path d="M416 492C416 410 478 372 596 372V704Q596 742 564 761L416 849Z" fill="url(#stem)"/>
+          <path d="M416 492C416 412 480 374 596 374V420C500 422 440 456 416 520Z" fill="url(#fold)"/>
+          <path d="M684 246H888L789 355Q768 378 737 378H596C506 378 446 422 416 512V474C416 346 528 246 684 246Z" fill="#fff"/>
+        </g>
+        <ellipse cx="716" cy="716" rx="290" ry="250" fill="url(#glow)"/>
+        <rect x="589" y="456" width="302" height="360" rx="54" fill="#0b2f9e" stroke="#4f86ff" stroke-opacity=".8" stroke-width="7"/>
+        <rect x="524" y="510" width="306" height="364" rx="54" fill="url(#glass)" stroke="url(#edge)" stroke-width="10"/>
+        <path d="M699 510H783V667L741 637L699 667Z" fill="#33ddff"/>
+        <path d="M591 615H643" stroke="#fff" stroke-width="31" stroke-linecap="round"/>
+        <path d="M591 716H762M591 788H713" stroke="#e9f4ff" stroke-width="27" stroke-linecap="round"/>
+      </g>
+      <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="5"/>
+    </g>
+  </g>
+</svg>

@@ -44,15 +44,15 @@ jobs:
         if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         shell: pwsh
         run: |
-          $process = Start-Process -FilePath dist\PaperMap\PaperMap.exe -ArgumentList '--version' -Wait -PassThru
+          $process = Start-Process -FilePath dist\TaionisPapers\TaionisPapers.exe -ArgumentList '--version' -Wait -PassThru
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
-          Compress-Archive -Path dist\PaperMap -DestinationPath ${{ matrix.asset }}
+          Compress-Archive -Path dist\TaionisPapers -DestinationPath ${{ matrix.asset }}
       - name: Smoke test and zip (macOS)
         if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         run: |
-          app=dist/macos.noindex/PaperMap.app
+          app="dist/macos.noindex/Taionis Papers.app"
           codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/PaperMap" --version
+          "$app/Contents/MacOS/Taionis Papers" --version
           ditto -c -k --keepParent "$app" ${{ matrix.asset }}
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -80,7 +80,7 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           elif test -f "$notes"; then
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "PaperMap ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "Taionis Papers ${GITHUB_REF_NAME#v}" --notes-file "$notes"
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "PaperMap ${GITHUB_REF_NAME#v}" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "Taionis Papers ${GITHUB_REF_NAME#v}" --generate-notes
           fi

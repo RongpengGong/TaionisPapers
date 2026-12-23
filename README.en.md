@@ -1,12 +1,14 @@
-# PaperMap
+# <img src="src/papermap/web/static/icon.png" width="56" align="center" alt=""> Taionis Papers
+
+Previously **PaperMap**. Existing libraries stay in `~/PaperMap`. Older downloads still contain `PaperMap.app` or `PaperMap.exe`.
 
 **A local paper library, PDF reader and research writing tool for macOS and Windows.** Save a passage or figure under the question it helps answer. When you write about that question months later, you can get from a sentence in your draft back to the page you read.
 
-**Download for desktop**　[Mac · Apple Silicon](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/PaperMap/releases/latest/download/PaperMap-Windows.zip)
+**Download for desktop**　[Mac · Apple Silicon](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-AppleSilicon.zip) · [Mac · Intel](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-macOS-Intel.zip) · [Windows](https://github.com/RongpengGong/TaionisPapers/releases/latest/download/PaperMap-Windows.zip)
 
-[中文](README.md) · [User guide](docs/USAGE.en.md) · [Release notes](https://github.com/RongpengGong/PaperMap/releases) · [Report an issue](https://github.com/RongpengGong/PaperMap/issues)
+[中文](README.md) · [User guide](docs/USAGE.en.md) · [Release notes](https://github.com/RongpengGong/TaionisPapers/releases) · [Report an issue](https://github.com/RongpengGong/TaionisPapers/issues)
 
-![PaperMap reader showing the Scanpy PDF alongside an English paper card with the takeaway, research question and methods.](docs/assets/screenshots/reader-en.jpg)
+![Taionis Papers reader showing the Scanpy PDF alongside an English paper card with the takeaway, research question and methods.](docs/assets/screenshots/reader-en.jpg)
 
 *Keep a methods paper open beside its card. Select a passage to ask a question about it, or save the passage and its page number as evidence for your draft.*
 
@@ -16,7 +18,7 @@
 
 ## Find papers worth reading
 
-- **Bring in your existing library.** Drop in PDFs, watch a downloads folder or Zotero’s storage folder, paste DOIs, PMIDs, PMCIDs, arXiv IDs or a reference list, or import BibTeX and RIS files. PaperMap detects duplicates and looks for open-access full text. You can keep a paper’s record and attach the PDF later.
+- **Bring in your existing library.** Drop in PDFs, watch a downloads folder or Zotero’s storage folder, paste DOIs, PMIDs, PMCIDs, arXiv IDs or a reference list, or import BibTeX and RIS files. Taionis Papers detects duplicates and looks for open-access full text. You can keep a paper’s record and attach the PDF later.
 - **See why a paper turned up.** Track papers from OpenAlex, PubMed, bioRxiv and medRxiv. A recommendation tells you which paper in your library it cites, which evidence gap it may fill, or what you follow that it matched. The **recommendation score** helps sort the list. An optional **AI score out of 10** comes with a reason tied to the research question you chose.
 - **Read before you decide.** In the trial reading area, you can read, annotate and take notes, then keep those materials when you add the paper to your library. To clear a backlog, preview papers below a threshold for the selected AI lens before marking them as uninteresting.
 
@@ -177,7 +179,7 @@ Export writing as Word or Markdown and references as BibTeX or RIS.
 
 ## Try it with one paper
 
-1. **Install the app.** On macOS, quit the previous version, unzip the download and move PaperMap.app into Applications, replacing the existing copy when upgrading. On Windows, extract the whole ZIP and run PaperMap.exe from the extracted folder. The desktop window requires Edge WebView2. [Installation guide](docs/USAGE.en.md)
+1. **Install the app.** On macOS, quit the previous version, unzip the download and move Taionis Papers.app into Applications, replacing the existing copy when upgrading. On Windows, extract the whole ZIP and run TaionisPapers.exe from the extracted folder. The desktop window requires Edge WebView2. [Installation guide](docs/USAGE.en.md)
 2. **Open a paper.** Drag in a PDF or choose **Import sample papers** to add six open-access papers in their own collection.
 3. **Try the reading tools.** In Settings → AI services → Models and accounts, connect a supported subscription or API and test the connection. Open a paper card, read a passage, then ask a question about it or save your first evidence note. The interface supports English, German, Simplified Chinese and Traditional Chinese. You can choose a separate language for generated content.
 
@@ -201,8 +203,8 @@ Export writing as Word or Markdown and references as BibTeX or RIS.
 Use Python 3.10 or later. In an activated virtual environment, run
 
 ```bash
-git clone https://github.com/RongpengGong/PaperMap.git
-cd PaperMap
+git clone https://github.com/RongpengGong/TaionisPapers.git
+cd TaionisPapers
 python -m pip install -e ".[dev,desktop]"
 papermap
 ```
@@ -213,7 +215,7 @@ Run the tests with `python -m pytest -q` or start the web interface with `paperm
 
 ## Sponsor
 
-PaperMap is a personal side project, free and open source. If it saves you time, you can buy the author a coffee ☕
+Taionis Papers is a personal side project, free and open source. If it saves you time, you can buy the author a coffee ☕
 
 <table align="center">
   <tr>

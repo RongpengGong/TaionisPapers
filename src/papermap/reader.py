@@ -285,8 +285,8 @@ def annotations_md(registry: Registry, paper_id: int, title: str, language: str)
     front = {"title": title, "annotations": len(rows), "updated": date.today().isoformat()}
     out = ["---", yaml.safe_dump(front, allow_unicode=True, sort_keys=False, width=10**6).strip(), "---", "",
            f"# {'标注' if zh else 'Annotations'} · {title}", "",
-           ("> 在 PaperMap 阅读器里做的高亮和批注（自动生成；要修改请在阅读器里改）。" if zh
-            else "> Highlights and notes made in the PaperMap reader (generated; edit them in the reader)."), ""]
+           ("> 在 Taionis Papers 阅读器里做的高亮和批注（自动生成；要修改请在阅读器里改）。" if zh
+            else "> Highlights and notes made in the Taionis Papers reader (generated; edit them in the reader)."), ""]
     for r in rows:
         color = COLOR_NAMES.get(r["color"], r["color"]) if zh else r["color"]
         out.append(f"- **p.{r['page'] + 1}** · {color} — “{' '.join((r['text'] or '').split())}”")

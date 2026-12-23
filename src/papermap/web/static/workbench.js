@@ -7,7 +7,7 @@
   const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const api = (url, body) => fetch(url, body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }),
-  }).then(r => r.json()).catch(() => ({ ok: false, message: t("连接 PaperMap 失败") }));
+  }).then(r => r.json()).catch(() => ({ ok: false, message: t("连接 Taionis Papers 失败") }));
 
   const pick = document.getElementById("wb_project");
   const newForm = document.getElementById("wb_new");

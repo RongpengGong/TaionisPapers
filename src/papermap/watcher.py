@@ -156,7 +156,7 @@ class Watcher:
                 self.denied.append(inbox)
                 self.pipeline.registry.log(
                     "error", f"No permission to read {inbox}. On macOS allow it in System Settings → Privacy & "
-                    "Security → Files and Folders → PaperMap (文件与文件夹), then restart PaperMap.")
+                    "Security → Files and Folders → Taionis Papers (文件与文件夹), then restart Taionis Papers.")
                 continue
             self.observer.schedule(handler, str(inbox), recursive=True)
             log.info("Watching %s", inbox)

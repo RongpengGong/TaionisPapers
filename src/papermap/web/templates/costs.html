@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}{{ _("费用 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("费用 - Taionis Papers") }}{% endblock %}
 {% block content %}
 <h2>{{ _("费用") }}</h2>
 {% if eff.billing == 'subscription' %}<div class="notice ok">{{ _("当前用的是包月套餐（") }}{{ eff.preset_label or eff.model }}{{ _("）：本地单列套餐用量，下面的美元金额只统计按量 API 调用。实际额度与费用以服务商为准。") }}</div>{% endif %}
-{% if eff.provider == 'chatgpt_plan' %}<p>{{ _("当前 ChatGPT 账号的套餐或余额用于 PaperMap。") }}<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">{{ _("管理 ChatGPT 用量") }}</a></p>{% endif %}
+{% if eff.provider == 'chatgpt_plan' %}<p>{{ _("当前 ChatGPT 账号的套餐或余额用于 Taionis Papers。") }}<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">{{ _("管理 ChatGPT 用量") }}</a></p>{% endif %}
 <p class="muted">{{ _("本地估算，按你在设置里填的价格计算") }}{% if eff.peak_schedule == 'deepseek' %}{{ _("（高峰时段 ×2）") }}{% endif %}{% if eff.price_multiplier != 1 %}{{ _("，倍率") }} {{ eff.price_multiplier }}{% endif %}{{ _("。小牛和腾讯翻译的费用在服务商控制台结算。") }}</p>
 <div class="stats">
   <div class="stat"><span class="muted">{{ _("本月") }}</span><strong>${{ "%.4f"|format(month_cost) }}</strong>{% if budget %}<span class="muted">{{ _("预算 $") }}{{ "%.2f"|format(budget) }}</span>

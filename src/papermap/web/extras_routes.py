@@ -209,11 +209,11 @@ def mount_extras(app, config, registry, pipeline, render, tr, fname, check_csrf=
             add(tr("后台任务"), tr("界面流畅度"), "warn" if pm["worst"] >= 500 or pm["count"] >= 20 else "ok", detail)
         upd = appupdate.state(config)
         if appupdate.enabled(config):
-            add(tr("版本"), "PaperMap", "warn" if upd["newer"] else "ok",
+            add(tr("版本"), "Taionis Papers", "warn" if upd["newer"] else "ok",
                 (f"{upd['current']} → {upd['latest']} · " + tr("有新版本")) if upd["newer"] else f"{upd['current']} · " + tr("已是最新"),
                 upd.get("url") or "")
         else:
-            add(tr("版本"), "PaperMap", "ok", f"{upd['current']} · " + tr("检查更新已关闭"))
+            add(tr("版本"), "Taionis Papers", "ok", f"{upd['current']} · " + tr("检查更新已关闭"))
         worst = "error" if any(c["level"] == "error" for c in checks) else "warn" if any(c["level"] == "warn" for c in checks) else "ok"
         groups: dict[str, list] = {}
         for c in checks:

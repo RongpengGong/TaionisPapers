@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("证据笔记 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("证据笔记 - Taionis Papers") }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/evidence.css?v={{ static_v }}">{% endblock %}
 {% block content %}
 {% from "_update_cards.html" import ucard %}
@@ -15,7 +15,7 @@
   {% if selected %}
   <div class="ev-filters" data-soft="ev-filters"><label for="question-filter">{{ _("研究问题") }}</label>
     <select id="question-filter">{% for question in questions %}<option value="{{ question.id }}"{% if selected.id == question.id %} selected{% endif %}>{{ question.title }}（{{ question.total }}）</option>{% endfor %}</select>
-    <a class="ghost-btn" id="evidence-export" href="/evidence/{{ selected.id }}.md" download="{{ _("PaperMap-证据-") }}{{ selected.id }}.md">{{ _("导出 Markdown") }}</a>
+    <a class="ghost-btn" id="evidence-export" href="/evidence/{{ selected.id }}.md" download="{{ _("Taionis Papers-证据-") }}{{ selected.id }}.md">{{ _("导出 Markdown") }}</a>
   </div>
   <h2 class="ev-question-title">{{ selected.title }}</h2>
   <nav class="ev-views" aria-label="{{ _('问题视图') }}">
@@ -34,7 +34,7 @@
   <section class="gaps" id="gaps" data-soft="gaps" data-question="{{ selected.id }}">
     <div class="gaps-head"><h2 class="ev-question-title">{{ _("还缺什么证据") }}</h2>
       <button type="button" class="secondary" data-gap-new>{{ _("＋ 记一个缺口") }}</button></div>
-    <p class="muted small">{{ _("写下这个问题还缺的证据。导入新论文时，PaperMap 会用全文检索（不花模型费用）对照这些缺口，可能相关时提醒你，并给出值得先读的段落。是否真的补上，由你读过后决定。") }}</p>
+    <p class="muted small">{{ _("写下这个问题还缺的证据。导入新论文时，Taionis Papers 会用全文检索（不花模型费用）对照这些缺口，可能相关时提醒你，并给出值得先读的段落。是否真的补上，由你读过后决定。") }}</p>
     <form class="gap-form" data-soft="gap-new" data-gap-form hidden>
       <label>{{ _("缺少的证据") }}<input type="text" name="text" maxlength="300" required placeholder="{{ _("例如：还没有在人体样本里验证 CXCL12 的作用") }}"></label>
       <label>{{ _("检索词（可选，逗号分隔）") }}<input type="text" name="terms" maxlength="800" placeholder="{{ _("留空则自动生成：已连接模型时生成英文检索词，否则取描述里的英文词") }}"></label>

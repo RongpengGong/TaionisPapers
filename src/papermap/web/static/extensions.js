@@ -120,7 +120,7 @@
           scope.enabled = action === "token";
           scope.token.value = !panel.hidden ? result.token || "" : "";
           scope.secret.hidden = !scope.token.value;
-          status.textContent = action === "revoke" ? (scope === scopes.mcp ? t("已撤销 MCP 只读访问。") : t("已撤销本地 API 访问。")) : t("请将令牌保存到需要访问 PaperMap 的本机工具。");
+          status.textContent = action === "revoke" ? (scope === scopes.mcp ? t("已撤销 MCP 只读访问。") : t("已撤销本地 API 访问。")) : t("请将令牌保存到需要访问 Taionis Papers 的本机工具。");
         }
       }
       if (result?.ok) await refresh();

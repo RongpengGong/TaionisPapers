@@ -100,7 +100,8 @@ body.app {
 .sidebar { width:216px; flex:none; min-height:0; height:100%; margin:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-gutter:stable; display:flex; flex-direction:column; gap:0; padding:18px 10px 12px; background:var(--side); border:0; border-right:1px solid var(--line); border-radius:0; box-shadow:none; }
 .sidebar > * { flex-shrink:0; }
 .brand { display:flex; align-items:center; gap:9px; padding:1px 10px 17px; font-size:16px; font-weight:700; letter-spacing:-.035em; }
-.brand img { width:29px; height:29px; border:0; border-radius:8px; box-shadow:none; }
+.brand span { line-height:1.12; text-wrap:balance; }
+.brand img { flex:none; width:33px; height:33px; border:0; border-radius:8px; box-shadow:none; }
 .side-search { margin:0 3px 10px; }
 .side-search input { padding:7px 9px; font-size:12.5px; background:var(--field); box-shadow:0 1px 2px rgba(31,55,91,.035); }
 .import-btn { display:flex; align-items:center; justify-content:center; gap:6px; width:calc(100% - 6px); margin:0 3px 15px; padding:7px 10px; font-size:12.5px; font-weight:600; }
@@ -622,7 +623,7 @@ html[data-bg] body.app > .content, html[data-bg] body.app .list-pane { backgroun
 }
 @media (max-width:650px) {
   .sidebar { width:160px; margin:0; height:100%; border-radius:0; } .nav a { gap:7px; padding:5px 7px; font-size:12px; }
-  .brand { gap:7px; font-size:14px; } .brand img { width:25px; height:25px; }
+  .brand { gap:7px; font-size:14px; } .brand img { width:30px; height:30px; }
   .split { flex-direction:column; } .list-pane { width:100%; height:30vh; min-height:150px; border-right:0; border-bottom:1px solid var(--line); }
   .detail-pane { flex:1; } .list-head { flex-wrap:nowrap; padding:9px; } .list-head select { max-width:106px; }
   .card { padding:16px; border-radius:10px; } .row .grow { min-width:0; flex-basis:180px; }

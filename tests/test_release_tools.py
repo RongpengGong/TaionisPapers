@@ -18,7 +18,7 @@ def test_update_check_caches_and_compares(config, monkeypatch):
 
     def handler(req):
         calls.append(req.url)
-        assert "Authorization" not in req.headers and "PaperMap-update-check" in req.headers["User-Agent"]
+        assert "Authorization" not in req.headers and "TaionisPapers-update-check" in req.headers["User-Agent"]
         return httpx.Response(200, json={"tag_name": "v9.9.0", "html_url": "https://github.com/x/y/releases/tag/v9.9.0"})
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
@@ -51,11 +51,11 @@ def test_feedback_report_removes_keys_paths_and_email(config, registry):
     registry.log("error", f"Failed reading {config.knowledge_dir}/papers/x.pdf with sk-THIS-IS-A-SECRET-KEY-123456 for me@uni.de")
     rep = feedback.report(config, registry, "It crashed")
     body = rep["body"]
-    assert "It crashed" in body and "PaperMap" in body and "Recent warnings" in body
+    assert "It crashed" in body and "Taionis Papers" in body and "Recent warnings" in body
     assert "sk-THIS" not in body and "openalex-secret" not in body and "me@uni.de" not in body
     assert str(config.knowledge_dir) not in body and "<data>/papers/x.pdf" in body
     url = feedback.issue_url("Bug: x", body)
-    assert url.startswith("https://github.com/RongpengGong/PaperMap/issues/new?") and "sk-THIS" not in url
+    assert url.startswith("https://github.com/RongpengGong/TaionisPapers/issues/new?") and "sk-THIS" not in url
 
 
 def test_feedback_page_and_url_route(config, registry):

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("回顾 - PaperMap") }}{% endblock %}
+{% block title %}{{ _("回顾 - Taionis Papers") }}{% endblock %}
 {% macro stance(s) %}<span class="dg-stance {{ s }}">{{ _("支持") if s == 'supports' else (_("相反") if s == 'opposes' else _("待核对")) }}</span>{% endmacro %}
 {% block content %}
 {% set d = v.data if v else none %}
@@ -12,7 +12,7 @@
     {% if v %}{% if rep and rep.kb_path %}<a class="ghost-btn" href="/digest/{{ rep.id }}.md">{{ _("下载 Markdown") }}</a>{% endif %}
     <button type="button" id="dg_save">{{ _("更新这份报告") if rep else _("保存这份报告") }}</button>{% endif %}
   </div>
-  <p class="muted small">{{ _("回顾只用你自己的记录：阅读进度、证据摘录、笔记、随笔、收藏、缺口和更新卡。「等你处理」只列 PaperMap 确实知道在等你的事；「整理」才调用模型，每条都链回原记录，确认后存成一条随笔。") }}</p>
+  <p class="muted small">{{ _("回顾只用你自己的记录：阅读进度、证据摘录、笔记、随笔、收藏、缺口和更新卡。「等你处理」只列 Taionis Papers 确实知道在等你的事；「整理」才调用模型，每条都链回原记录，确认后存成一条随笔。") }}</p>
 
   <nav class="tr-tabs" aria-label="{{ _("选择时间段") }}">
     {% for k, label in tabs %}<a class="tr-tab {{ 'on' if k == scope and not past }}" href="/digest?scope={{ k }}{{ qs }}">{{ label }}</a>{% endfor %}

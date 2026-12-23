@@ -44,7 +44,7 @@
     watching = false;
   }
   function denied(s) {
-    return t("PaperMap 没有读取「下载」文件夹的权限。请在 系统设置 → 隐私与安全性 → 文件与文件夹 → PaperMap 里允许「下载」文件夹，然后再试。") + (s.folder ? " (" + s.folder + ")" : "");
+    return t("Taionis Papers 没有读取「下载」文件夹的权限。请在 系统设置 → 隐私与安全性 → 文件与文件夹 → Taionis Papers 里允许「下载」文件夹，然后再试。") + (s.folder ? " (" + s.folder + ")" : "");
   }
 
   // look for free copies again

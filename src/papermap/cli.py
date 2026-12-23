@@ -40,7 +40,7 @@ def _ask_choice(prompt: str, options: list[str], default: str) -> str:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    print(f"PaperMap {__version__} setup\n")
+    print(f"Taionis Papers {__version__} setup\n")
     data_dir = _ask("Data folder (config, database, knowledge base)", cfgmod.DEFAULT_DATA_DIR)
     cfg_path = Path(args.config).expanduser() if args.config else Path(data_dir).expanduser() / "config.yaml"
     if cfg_path.exists() and _ask(f"{cfg_path} exists. Overwrite? (y/N)", "n").lower() != "y":
@@ -247,7 +247,7 @@ def cmd_app(args: argparse.Namespace) -> int:
                 from .tray import open_url
 
                 open_url(_web_url(cfg))
-        print("PaperMap is already running.")
+        print("Taionis Papers is already running.")
         return 0
     args.config = str(path)
     start_page = "/settings?welcome=1" if first_run else "/"
@@ -293,7 +293,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg, reg, pipe = _load(args)
     if not getattr(args, "no_web", False) and _already_running(cfg):
         # exit 0 so launchd/systemd do not restart-loop when another instance runs
-        print(f"PaperMap is already running at {_web_url(cfg)} - not starting a second copy.")
+        print(f"Taionis Papers is already running at {_web_url(cfg)} - not starting a second copy.")
         return 0
     print(PRIVACY_NOTICE)
     _key_hint(cfg)
@@ -382,7 +382,7 @@ def cmd_autostart(args: argparse.Namespace) -> int:
         print(autostart.describe(cfg.path, cfg.logs_dir))
     elif args.action == "install":
         print(autostart.install(cfg.path, cfg.logs_dir, start_now=not args.no_start))
-        print(f"PaperMap now starts at login; web UI at {_web_url(cfg)}")
+        print(f"Taionis Papers now starts at login; web UI at {_web_url(cfg)}")
     else:
         print(autostart.uninstall())
     return 0
@@ -635,7 +635,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("consolidate", help="consolidate field hub pages (default: those that are due)")
     p.add_argument("slug", nargs="*")
     p.set_defaults(func=cmd_consolidate)
-    p = sub.add_parser("autostart", help="start PaperMap automatically at login")
+    p = sub.add_parser("autostart", help="start Taionis Papers automatically at login")
     p.add_argument("action", choices=["install", "uninstall", "status"])
     p.add_argument("--no-start", action="store_true", help="only register; start at next login")
     p.set_defaults(func=cmd_autostart)

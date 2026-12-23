@@ -40,7 +40,7 @@
     if (save) save.hidden = id === "mobile" || id === "extensions";
     if (title && selected) title.textContent = selected.dataset.title || selected.textContent.trim();
     if (group && selected) group.textContent = selected.dataset.groupLabel || t("设置");
-    if (title) document.title = title.textContent + " - PaperMap";
+    if (title) document.title = title.textContent + " - Taionis Papers";
     if (scroll) scroll.scrollTop = positions.get(id) || 0;
     initialized = true;
     if (changed) document.dispatchEvent(new CustomEvent("papermap:settings-section", { detail: { section: id } }));

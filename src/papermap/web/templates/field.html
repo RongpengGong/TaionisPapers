@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ fname(f) }} - PaperMap{% endblock %}
+{% block title %}{{ fname(f) }} - Taionis Papers{% endblock %}
 {% block content %}
 <p><a href="/fields">{{ _("← 全部学科") }}</a> · <a href="/map">{{ _("知识地图") }}</a></p>
 {% if created %}<div class="notice ok">{{ _("新学科已建立并写入分类表。") }}{% if hb_started %}{{ _("学习手册正在后台生成，稍后刷新本页。") }}{% endif %}</div>{% elif cons_started %}<div class="notice ok">{{ _("正在后台整合（约半分钟），稍后刷新本页。") }}</div>{% elif hb_started %}<div class="notice ok">{{ _("学习手册正在后台生成（约半分钟），稍后刷新本页。") }}</div>{% endif %}

@@ -49,7 +49,7 @@ class CapReached(Exception):
     pass
 
 
-LEAD_SYSTEM = """You lead a small team of research assistants inside PaperMap, a researcher's own literature library.
+LEAD_SYSTEM = """You lead a small team of research assistants inside Taionis Papers, a researcher's own literature library.
 You do not read papers yourself: you plan the work as a task board, hand each task to one member, and decide when the team is done.
 
 Reply with ONE JSON object:
@@ -81,7 +81,7 @@ THE ASSIGNMENT:
 {brief}
 """
 
-MEMBER_SYSTEM = """You are the '{member}' on a research team inside PaperMap, a researcher's own literature library.
+MEMBER_SYSTEM = """You are the '{member}' on a research team inside Taionis Papers, a researcher's own literature library.
 {brief}
 
 You work in steps. Each reply is ONE JSON object, either
@@ -739,7 +739,7 @@ class Squad:
         body = cite.readable(reg, self.run_id, text, self.config.knowledge_dir, self._jot_label())
         run = store.get_run(reg, self.run_id)
         n_prop = len(store.proposals(reg, self.run_id, "pending"))
-        head = (f"# {run['title']}\n\n> PaperMap 小队 · {self.t.label} · {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+        head = (f"# {run['title']}\n\n> Taionis Papers 小队 · {self.t.label} · {datetime.now().strftime('%Y-%m-%d %H:%M')}"
                 f" · 模型生成，结论需核对" + (f" · 删去 {dropped} 句没有出处的内容" if dropped else "") + "\n\n")
         if run["goal"]:
             head += f"**目标**：{run['goal']}\n\n"
@@ -776,7 +776,7 @@ class Squad:
         try:
             from .. import notify
 
-            notify.send("PaperMap", f"小队「{run['title'][:40]}」已完成" + (f"，{n_prop} 条提议待确认" if n_prop else ""))
+            notify.send("Taionis Papers", f"小队「{run['title'][:40]}」已完成" + (f"，{n_prop} 条提议待确认" if n_prop else ""))
         except Exception:  # noqa: BLE001
             pass
 
@@ -800,7 +800,7 @@ class Squad:
         run = store.get_run(reg, self.run_id)
         member = next(iter(self.t.members.values()))
         lines = [f"# {run['title']}", "",
-                 f"> PaperMap · {member.label} · {datetime.now().strftime('%Y-%m-%d %H:%M')} · 模型生成，结论需核对", ""]
+                 f"> Taionis Papers · {member.label} · {datetime.now().strftime('%Y-%m-%d %H:%M')} · 模型生成，结论需核对", ""]
         for t in board:
             res = t["result"] or {}
             lines += [f"**我**：{t['instructions']}", "", f"**{member.label}**：", "",

@@ -25,7 +25,7 @@
   <section class="card sqs-review" id="model-review" data-review-id="{{ review.id if review else '' }}" data-review-status="{{ review.status if review else '' }}">
     <div class="row"><h3>{{ _("两周模型评估") }}</h3><span class="grow"></span>
       {% if review_due %}<span class="chip">{{ _("到期了") }}</span>{% endif %}</div>
-    <p class="muted small">{{ _("每 {n} 天一次：PaperMap 抓取下面的排名来源，评估者读排名、价格、你贴的资料和成绩单，给每个角色排候选模型并写理由。你逐个角色采纳后才生效。", n=period) }}</p>
+    <p class="muted small">{{ _("每 {n} 天一次：Taionis Papers 抓取下面的排名来源，评估者读排名、价格、你贴的资料和成绩单，给每个角色排候选模型并写理由。你逐个角色采纳后才生效。", n=period) }}</p>
     <div class="sqs-eval">
       <div><b class="small">{{ _("评估者（按顺序，前一个不可用时用下一个）") }}</b>
         <ol class="sqs-cands" data-eval-cands>{% for c in es.evaluator %}<li data-cand data-model="{{ c.model }}" data-effort="{{ c.effort }}"></li>{% endfor %}</ol>

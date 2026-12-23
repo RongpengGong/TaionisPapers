@@ -215,7 +215,7 @@
     const pending = Boolean(state.pending || state.status === "pending" || state.status === "exchanging");
     el.textContent = state.error || state.message || (pending ? t("正在等待官方登录完成…") : (state.ready ? t("已连接，可以使用订阅额度。") : t("尚未连接，请完成官方登录。")));
     if (state.ready && state.email) el.textContent += "（" + state.email + "）";
-    if (provider === "chatgpt_plan" && state.ready) el.textContent += t(" 该 ChatGPT 账号的套餐或余额将用于 PaperMap。");
+    if (provider === "chatgpt_plan" && state.ready) el.textContent += t(" 该 ChatGPT 账号的套餐或余额将用于 Taionis Papers。");
     el.className = state.ready ? "ok-text small" : (state.ok === false || state.error ? "err-text small" : "muted small");
     const login = form.querySelector(`[data-account-start="${provider}"]`);
     if (login) {
@@ -459,7 +459,7 @@
     if (!yes) return;
     bStatus.textContent = t("正在恢复…");
     const r = await window.pmApi("/api/backup/restore", { name: btn.dataset.restore });
-    bStatus.textContent = r.ok ? `${t("已恢复。撤销用备份：")}${r.undo}${t("。建议重启 PaperMap。")}` : "";
+    bStatus.textContent = r.ok ? `${t("已恢复。撤销用备份：")}${r.undo}${t("。建议重启 Taionis Papers。")}` : "";
     if (r.ok) showReport(r.report);
   }));
 

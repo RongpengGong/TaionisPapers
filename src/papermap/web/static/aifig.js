@@ -98,7 +98,7 @@
     btn.disabled = true;
     try {
       const r = await fetch("/api/figure/jot", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csrf: csrf(), spec: fig.dataset.spec || "", title: document.title.replace(/\s+[-·–]\s+PaperMap$/, ""),
+        body: JSON.stringify({ csrf: csrf(), spec: fig.dataset.spec || "", title: document.title.replace(/\s+[-·–]\s+Taionis Papers$/, ""),
           path: location.pathname + location.search }) }).then(x => x.json());
       if (!r.ok) throw new Error(r.error || "");
       toast(t("已存成随笔"));

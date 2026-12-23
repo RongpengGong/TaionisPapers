@@ -14,7 +14,7 @@
 <!doctype html>
 <html lang="{{ html_lang() }}" data-palette="{{ theme.palette }}" data-appearance="{{ theme.mode }}" data-glass="{{ theme.glass }}" {% if theme.bg %}data-bg style="--bg-image:url('/theme/background?v={{ theme.bg_v }}');--bg-veil:{{ theme.bg_veil }}%"{% endif %} {% if request.app.state.native_glass %}data-native-glass{% if not request.state.remote and request.app.state.reduce_glass() %} data-reduce-glass{% endif %}{% endif %}><head><meta charset="utf-8"><script>window.PM_LANG="{{ ui_lang() }}";window.t=function(s){var m=window.PM_T;return (m&&s&&m[s])||s;};</script>{% if ui_lang() != 'zh-CN' %}<script src="/i18n/{{ ui_lang() }}.js?v={{ static_v }}"></script>{% endif %}<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{% block title %}PaperMap{% endblock %}</title>
+<title>{% block title %}Taionis Papers{% endblock %}</title>
 {% if not request.state.remote %}<script>
 try {
   if (window.pmHasSidebarButton && localStorage.getItem("pm.desktop.sidebar.collapsed") === "true") {
@@ -49,8 +49,8 @@ try {
   </nav>
 </aside>
 {% else %}
-<aside class="sidebar" aria-label="{{ _("PaperMap 侧栏") }}">
-  <div class="brand"><img src="/static/icon.png?v={{ static_v }}" alt=""><span>PaperMap</span></div>
+<aside class="sidebar" aria-label="{{ _("Taionis Papers 侧栏") }}">
+  <div class="brand"><img src="/static/icon.png?v={{ static_v }}" alt=""><span>Taionis Papers</span></div>
   <form class="side-search" method="get" action="/search" role="search"><input type="search" name="q" aria-label="{{ _("全文搜索") }}" placeholder="{{ _("全文搜索…") }}" value="{{ request.query_params.get('q', '') if path == '/search' else '' }}"><kbd class="side-kbd" data-jump title="{{ _("快速跳转（⌘K）") }}">⌘K</kbd></form>
   <div class="import-row"><button class="import-btn" id="import_btn" type="button">{{ icon('plus') }}<span>{{ _("导入 PDF") }}</span></button><button class="import-id-btn secondary" id="add_ids_btn" type="button" title="{{ _("粘贴 DOI、PMID、PMCID 或 arXiv 编号添加论文（⌘V）") }}" aria-label="{{ _("按编号添加论文") }}">{{ icon('hash') }}</button></div>
   <input type="file" id="import_input" accept="application/pdf,.pdf" multiple hidden>
@@ -212,7 +212,7 @@ try {
 <script src="/static/selection.js?v={{ static_v }}"></script>
 <script src="/static/jump.js?v={{ static_v }}"></script>
 {% if settings_groups is not defined %}<template id="welcome_tpl"><div class="welcome" role="dialog" aria-labelledby="welcome_h"><div class="welcome-box">
-  <h2 id="welcome_h">✦ {{ _("PaperMap 新增了这些") }}</h2>
+  <h2 id="welcome_h">✦ {{ _("Taionis Papers 新增了这些") }}</h2>
   <ul>
     <li><b>⌘K</b> {{ _("随时跳到任意页面、论文、学科") }}</li>
     <li><b>{{ _("右键") }}</b> {{ _("选中文字后收藏到收藏簿；在卡片里直接高亮、改颜色") }}</li>

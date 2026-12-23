@@ -1,4 +1,4 @@
-"""Export the chosen evidence-bookmark artwork for PaperMap's app and web icons."""
+"""Export the Taionis Papers artwork's app and web icons."""
 
 import subprocess
 import sys
@@ -12,14 +12,16 @@ WINDOWS_SIZES = [(size, size) for size in (16, 32, 48, 64, 128, 256)]
 
 
 def menu_bar_template() -> Image.Image:
-    """Render the bookmark, page edge and excerpt in a single template colour."""
+    """Render the Taionis ribbon and paper in a single template colour."""
     image = Image.new("RGBA", (256, 256))
     draw = ImageDraw.Draw(image)
     ink = (0, 0, 0, 255)
-    draw.rounded_rectangle((54, 57, 232, 196), radius=22, outline=ink, width=15)
-    draw.rounded_rectangle((112, 119, 209, 135), radius=8, fill=ink)
-    draw.rounded_rectangle((26, 29, 119, 179), radius=12, fill=ink)
-    draw.polygon([(26, 158), (119, 158), (119, 226), (73, 192), (26, 226)], fill=ink)
+    draw.polygon([(14, 86), (55, 39), (145, 39), (99, 86)], fill=ink)
+    draw.polygon([(114, 100), (162, 39), (242, 39), (201, 86), (152, 86),
+                  (128, 112), (128, 178), (82, 209), (82, 130)], fill=ink)
+    draw.rounded_rectangle((145, 111, 235, 222), radius=16, outline=ink, width=16)
+    draw.rectangle((169, 148, 211, 161), fill=ink)
+    draw.rectangle((169, 176, 200, 189), fill=ink)
     return image.resize((64, 64), Image.Resampling.LANCZOS)
 
 

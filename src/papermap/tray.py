@@ -92,14 +92,14 @@ def run(url: str, knowledge_dir: Path, inbox_dirs: list[Path], config_path: Path
             else:
                 autostart.install(config_path, log_dir, start_now=False)
         except Exception as exc:  # noqa: BLE001
-            icon.notify(f"自动启动设置失败：{exc}", "PaperMap")
+            icon.notify(f"自动启动设置失败：{exc}", "Taionis Papers")
 
     def quit_app(icon, item) -> None:
         icon.stop()
         on_quit()
 
     items = [
-        pystray.MenuItem("打开 PaperMap", lambda: open_url(url), default=True),
+        pystray.MenuItem("打开 Taionis Papers", lambda: open_url(url), default=True),
         pystray.MenuItem("打开知识库文件夹", lambda: open_folder(knowledge_dir)),
     ]
     if inbox_dirs:
@@ -108,7 +108,7 @@ def run(url: str, knowledge_dir: Path, inbox_dirs: list[Path], config_path: Path
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("登录时自动启动", toggle_autostart, checked=lambda item: autostart.status() == "installed"),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("退出 PaperMap", quit_app),
+        pystray.MenuItem("退出 Taionis Papers", quit_app),
     ]
     cls = pystray.Icon
     if sys.platform == "darwin":
@@ -125,7 +125,7 @@ def run(url: str, knowledge_dir: Path, inbox_dirs: list[Path], config_path: Path
                     self._status_item.button().setImage_(img)
 
         cls = _TemplateIcon
-    icon = cls("PaperMap", image, "PaperMap", menu=pystray.Menu(*items))
+    icon = cls("Taionis Papers", image, "Taionis Papers", menu=pystray.Menu(*items))
     def setup(ic) -> None:
         ic.visible = True
         if sys.platform == "darwin":

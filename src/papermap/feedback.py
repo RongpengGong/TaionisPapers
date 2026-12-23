@@ -52,7 +52,7 @@ def report(config, registry, description: str = "") -> dict:
         description.strip() or "<!-- describe the problem and the steps to reproduce it / 请描述问题和重现步骤 -->",
         "",
         "### Environment / 环境",
-        f"- PaperMap {__version__} ({'app' if getattr(sys, 'frozen', False) else 'python'})",
+        f"- Taionis Papers {__version__} ({'app' if getattr(sys, 'frozen', False) else 'python'})",
         f"- {platform.system()} {platform.release()} ({platform.machine()}), Python {platform.python_version()}",
         f"- Model provider: {eff.get('provider')} · model: {eff.get('model') or '—'}",
         f"- Interface language: {(config.raw.get('appearance') or {}).get('language') or 'zh-CN'}",

@@ -78,7 +78,7 @@ window.pmSquadLive = (() => {
       c.querySelectorAll("script, style, .notice, textarea, select, .pm-toolbar").forEach(n => n.remove());
       return (c.innerText || c.textContent || "").replace(/\n{3,}/g, "\n\n").slice(0, 40000);
     };
-    const extra = () => (isPage ? { key, title: document.title.replace(/ - PaperMap$/, ""), page_text: pageText(), rel } : {});
+    const extra = () => (isPage ? { key, title: document.title.replace(/ - Taionis Papers$/, ""), page_text: pageText(), rel } : {});
     const log = box.querySelector("[data-chat-log]"), sel = box.querySelector("[data-chat-model]");
     const effSel = box.querySelector("[data-chat-effort]");
     let models = [];
@@ -367,7 +367,7 @@ window.pmSquadLive = (() => {
       const A = window.pmAssistant;
       const j = await A.post("/api/assistant", {
         text, force: forced, store: isPage ? "page" : "paper", key, paper_id: isPage ? A.currentPaper() : pid,
-        path: location.pathname + location.search, title: document.title.replace(/ - PaperMap$/, ""),
+        path: location.pathname + location.search, title: document.title.replace(/ - Taionis Papers$/, ""),
         selected: A.selected(), list_c: new URLSearchParams(location.search).get("c") || "",
         model: sel.value, effort: effort(), turn: newTurn() });
       busy(false); wait.remove();

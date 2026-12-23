@@ -1,17 +1,17 @@
 """Catch the PDF a waiting paper needs from the user's Downloads folder (2026-12-15, user request).
 
 A paper taken in without a free PDF waits for one (status ``awaiting_pdf``). After the user opens the
-publisher page from PaperMap and downloads the PDF in the browser, PaperMap notices the new file in the
+publisher page from Taionis Papers and downloads the PDF in the browser, Taionis Papers notices the new file in the
 Downloads folder, reads the DOI printed on it (locally, no model, nothing is sent anywhere) and, when that
 DOI is one a waiting paper has, files a copy for that paper exactly as if the user had picked it.
 
-* The downloaded file itself is never moved, renamed or changed: PaperMap keeps its own copy.
+* The downloaded file itself is never moved, renamed or changed: Taionis Papers keeps its own copy.
 * Only a DOI on the PDF (metadata or the first pages) matches any waiting paper. A paper the user has just
   opened the publisher page for ("armed", 30 minutes) also matches on its title, for PDFs that carry no DOI.
 * Anything that does not match is left alone, and PDFs that would need the user's confirmation (another
   paper's DOI, a supplement...) are skipped: the user can still add them by hand.
 * Watching starts the first time the user arms a paper or asks for a search of the folder, so the macOS
-  permission prompt for Downloads appears when they expect it; after that it starts with PaperMap while
+  permission prompt for Downloads appears when they expect it; after that it starts with Taionis Papers while
   any paper waits for a PDF. Setting ``catch_downloads.enabled: false`` turns it off.
 """
 from __future__ import annotations
@@ -175,7 +175,7 @@ class Catcher:
             self.denied = True
             self.pipeline.registry.log(
                 "error", f"No permission to read {where}. On macOS allow it in System Settings → Privacy & Security → "
-                "Files and Folders → PaperMap (下载文件夹), then try again.")
+                "Files and Folders → Taionis Papers (下载文件夹), then try again.")
             return False
         except OSError:
             return False
@@ -236,7 +236,7 @@ class Catcher:
                 self.caught.append({**hit, "at": int(time.time())})
             if self.notify:
                 try:
-                    self.notify("PaperMap", f"已补上 PDF：{hit['title'][:80]}")
+                    self.notify("Taionis Papers", f"已补上 PDF：{hit['title'][:80]}")
                 except Exception:  # noqa: BLE001
                     pass
         return hit

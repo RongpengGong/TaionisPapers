@@ -399,7 +399,7 @@ figcaption {{ margin-top:8px; }} .note {{ margin:6px 0; font-weight:600; color:#
 a {{ color:inherit; }}
 @media print {{ body {{ margin:10mm; }} .grid {{ grid-template-columns:1fr 1fr; }} }}
 </style></head><body>
-<h1>{html.escape(title)}</h1><p class="sub">{len(items)} {'张图 · 由 PaperMap 导出' if zh else 'figures · exported from PaperMap'}</p>
+<h1>{html.escape(title)}</h1><p class="sub">{len(items)} {'张图 · 由 Taionis Papers 导出' if zh else 'figures · exported from Taionis Papers'}</p>
 <div class="grid">{''.join(cards)}</div></body></html>"""
     (folder / "board.html").write_text(page, "utf-8")
     (folder / f"{'参考图' if zh else 'reference-figures'}.md").write_text("\n".join(md).rstrip() + "\n", "utf-8")

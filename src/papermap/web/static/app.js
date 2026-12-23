@@ -100,7 +100,7 @@
     return (await fetch("/api/awaiting/status" + (paper ? "?paper=" + paper : ""))).json();
   }
   function deniedText(s) {
-    return t("PaperMap 没有读取「下载」文件夹的权限。请在 系统设置 → 隐私与安全性 → 文件与文件夹 → PaperMap 里允许「下载」文件夹，然后再试。")
+    return t("Taionis Papers 没有读取「下载」文件夹的权限。请在 系统设置 → 隐私与安全性 → 文件与文件夹 → Taionis Papers 里允许「下载」文件夹，然后再试。")
       + (s && s.folder ? " (" + s.folder + ")" : "");
   }
   let watchingPaper = null;
@@ -894,7 +894,7 @@
   if (window.pywebview?.api) enableNativeWindow();
   else window.addEventListener("pywebviewready", enableNativeWindow, { once: true });
   document.querySelectorAll("[data-pick-folder]").forEach(btn => btn.addEventListener("click", async () => {
-    if (!window.pywebview) { toast(t("在 PaperMap 应用里可以直接选择文件夹；浏览器里请手动填写路径")); return; }
+    if (!window.pywebview) { toast(t("在 Taionis Papers 应用里可以直接选择文件夹；浏览器里请手动填写路径")); return; }
     const path = await window.pywebview.api.pick_folder();
     if (path) {
       const ta = document.getElementById(btn.dataset.pickFolder);
@@ -974,7 +974,7 @@
   }, true);
   window.pmDeletePapers = async ids => {
     const msg = ids.length > 1 ? `${t("删除所选的")} ${ids.length} ${t("篇论文？")}` : t("删除这篇论文？");
-    const ok = await dialog(msg + "\n\n" + t("它的 PDF 副本、卡片、笔记和译文会移到 PaperMap 的回收站文件夹，并从列表、学科页和知识地图里去掉。入口文件夹里的原文件不动，以后也不会被重新导入。在论文列表的筛选里选「已删除 / 已忽略」可以恢复。"), { okText: t("删除"), danger: true });
+    const ok = await dialog(msg + "\n\n" + t("它的 PDF 副本、卡片、笔记和译文会移到 Taionis Papers 的回收站文件夹，并从列表、学科页和知识地图里去掉。入口文件夹里的原文件不动，以后也不会被重新导入。在论文列表的筛选里选「已删除 / 已忽略」可以恢复。"), { okText: t("删除"), danger: true });
     if (!ok) return;
     const j = await api("/api/papers/delete", { paper_ids: ids });
     if (j.deleted) { toast(`${t("已删除")} ${j.deleted} ${t("篇")}`); const u = new URL(location.href); u.searchParams.delete("id"); location.href = u.pathname === "/" ? u.href : "/"; }

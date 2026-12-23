@@ -15,7 +15,7 @@ import httpx
 
 from . import __version__
 
-REPO = "RongpengGong/PaperMap"
+REPO = "RongpengGong/TaionisPapers"
 RELEASES = f"https://github.com/{REPO}/releases"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 STATE = "update_check.json"
@@ -58,7 +58,7 @@ def check(config, force: bool = False, client: httpx.Client | None = None) -> di
                 pass  # Recover from an invalid local cache timestamp.
         try:
             with nullcontext(client) if client is not None else httpx.Client(timeout=10) as c:
-                r = c.get(API, headers={"User-Agent": "PaperMap-update-check", "Accept": "application/vnd.github+json"})
+                r = c.get(API, headers={"User-Agent": "TaionisPapers-update-check", "Accept": "application/vnd.github+json"})
                 r.raise_for_status()
                 body = r.json()
             if not isinstance(body, dict) or not body.get("tag_name"):

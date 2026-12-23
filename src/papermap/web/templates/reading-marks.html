@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ _("阅读标记") }} · PaperMap{% endblock %}
+{% block title %}{{ _("阅读标记") }} · Taionis Papers{% endblock %}
 {% block content %}
 <h1>{{ _("阅读标记") }}</h1>
 {% for doc in documents %}<details class="section" data-mark-scope="{{ doc.scope }}"><summary>{{ doc.title or _("已标记的段落") }}</summary></details>

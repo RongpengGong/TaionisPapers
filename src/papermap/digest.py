@@ -864,7 +864,7 @@ def maybe_auto(pipeline, now: datetime | None = None, send=None) -> list[dict]:
             lang = i18n.config_language(config)
             tr = lambda s: i18n.translate(lang, s)  # noqa: E731
             c, n = rep["data"]["counts"], len(rep["data"]["pushes"])
-            title = "PaperMap · " + tr(L("上周回顾") if kind == "week" else L("上月回顾"))
+            title = "Taionis Papers · " + tr(L("上周回顾") if kind == "week" else L("上月回顾"))
             body = tr(L("读了 {read} 篇，新增 {ex} 条摘录；{n} 条值得追问")).format(read=c["read"], ex=c["excerpts"], n=n)
             if kind == "week" and rep["data"]["tracking"]:
                 body += tr(L("；{k} 篇新文献")).format(k=len(rep["data"]["tracking"]))

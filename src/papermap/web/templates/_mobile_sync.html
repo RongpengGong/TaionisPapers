@@ -16,7 +16,7 @@
         <span class="muted small">{{ _("沿用现在的配对，手机不用重新扫码。") }}</span>
       </form>
       {% if code %}
-      <p>{{ _("让手机或平板与电脑连接同一 Wi-Fi，然后在移动端 PaperMap 点「扫描电脑二维码」。") }}</p>
+      <p>{{ _("让手机或平板与电脑连接同一 Wi-Fi，然后在移动端 Taionis Papers 点「扫描电脑二维码」。") }}</p>
       <img class="pairing-qr" src="{{ qr }}" alt="{{ _('手机配对二维码') }}">
       <details><summary>{{ _("复制配对信息") }}</summary><textarea readonly rows="4" style="width:100%" onclick="this.select()" spellcheck="false">{{ code }}</textarea></details>
       {% else %}

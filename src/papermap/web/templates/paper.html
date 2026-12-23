@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ p.title }} - PaperMap{% endblock %}
+{% block title %}{{ p.title }} - Taionis Papers{% endblock %}
 {% block content %}
 <p><a href="/">{{ _("← 返回列表") }}</a> · <span class="chip {{ p.status }}">{{ p.status }}</span>
 {% if p.status_detail %}<span class="muted">{{ p.status_detail }}</span>{% endif %}</p>
