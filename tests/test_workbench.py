@@ -293,7 +293,14 @@ assert 'PAPERMAP_CONFIG' not in os.environ and 'ANTHROPIC_API_KEY' not in os.env
 with open({str(log)!r},'a') as f: print(os.getcwd(),file=f)
 print({json.dumps(payload)!r})
 """)
-    binary.chmod(0o755)
+    # Windows does not invoke a shebang. Use the same interpreter as the test suite.
+    capture = models.capture
+
+    def capture_fixture(argv, *args, **kwargs):
+        assert argv[0] == str(binary)
+        return capture([sys.executable, *argv], *args, **kwargs)
+
+    monkeypatch.setattr(models, "capture", capture_fixture)
     monkeypatch.setattr(engines, "_find", lambda k: str(binary) if k == "codex" else None)
     config.raw["workbench"] = {"profiles": {"local_123456789abc": {"base": "codex", "label": "Role"}}}
     row = bench.engine_options("codex", folders[0])

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -23,12 +24,17 @@ from .test_workbench import FAKE, wait_idle
 CLI = FAKE.with_name("fake_cli_agent.py")
 
 
+def script_command(script):
+    quote = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    return quote([sys.executable, str(script)])
+
+
 def local_agents(monkeypatch, config):
     """Replace the executables only, so the real adapters still construct and use their full argv."""
     monkeypatch.setenv("PAPERMAP_TEST_SECRET", "private-bridge-token")
     monkeypatch.setattr(engines, "_find", lambda name: sys.executable if name in {"codex", "claude", "dsh", "agy"} else None)
     real = engines.argv
-    config.raw["workbench"] = {"custom_command": shlex.join([sys.executable, str(FAKE)])}
+    config.raw["workbench"] = {"custom_command": script_command(FAKE)}
 
     def fake(cfg, key, **options):
         if key not in {"codex", "claude", "dsh", "agy", "custom"}:

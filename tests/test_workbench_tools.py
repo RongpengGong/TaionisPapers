@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 import struct
 import sys
 
@@ -12,7 +11,7 @@ from fastapi.testclient import TestClient
 from papermap.web.app import create_app
 from papermap.workbench import engines, icons, materials, store
 
-from .test_agent_rooms import local_agents, replies
+from .test_agent_rooms import local_agents, replies, script_command
 from .test_pipeline import make_pipeline
 from .test_web import _token
 from .test_workbench import wait_idle
@@ -44,7 +43,7 @@ def test_select_agent_and_keep_old_tasks_after_removal(local, registry, config, 
     assert not post("/agents", action="save", name="absent", base="text", command="/missing")["ok"]
     script = tmp_path / "space script.py"
     script.write_text("import sys\nprint('role-in-input', 'review-secret' in sys.stdin.read())\n")
-    command = shlex.join([sys.executable, str(script)])
+    command = script_command(script)
     r = post("/agents", action="save", name="稿件复核", base="text", command=command, role="review-secret")
     assert r["ok"] and str(script) not in str(r) and "review-secret" not in str(r)
     key = r["id"]
@@ -308,7 +307,8 @@ def test_folderless_operator_on_text_agent_and_permission_reset(local, registry,
     from papermap.assistant import batches
 
     _, post, bench = local
-    script = tmp_path / "operator.py"
+    # Avoid shadowing the stdlib operator module on interpreters that load it lazily.
+    script = tmp_path / "mock_library_agent.py"
     script.write_text('''import re,sys,json
 s=sys.stdin.read()
 m=re.search(r"PM_CALL_[a-f0-9]{8}",s)
@@ -321,7 +321,7 @@ else:
                            "open":{"cmd":"open_paper","args":{"paper_id":1}}}))
 ''')
     key = post("/agents", action="save", name="Offline", base="text",
-               command=shlex.join([sys.executable, str(script)]))["id"]
+               command=script_command(script))["id"]
     registry.create_paper(title="Sun2026", status="done", card_json={})
     sid = post("/rooms", members=[key])["id"]
     url = f"/sessions/{sid}/send"
