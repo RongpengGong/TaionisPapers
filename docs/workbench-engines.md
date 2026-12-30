@@ -1,17 +1,17 @@
-# PaperMap 工作台更新（尚未发布）
+# 工作台的模型、引擎与检查（1.0.2 起）
 
 按 ⌘2 打开工作台。点输入框上方的「模型与推理」或通讯录旁的齿轮，选择「刷新模型清单」。刷新会重新读取已启用的引擎，包括已配置的自定义 ACP 命令。请只启用可信命令。读取时使用独立临时目录，不附加项目、文献库或任务，不发送测试问题。引擎可能访问自身的在线服务。清单在内存中保留十分钟，「不用的模型」名单即时生效。
 
 | 引擎 | 模型来源 |
 | --- | --- |
-| Claude Code | 优先通过[用户安装的 Python SDK](../Claude-Agent-SDK-核对.md) 获取模型及推理档位，也可使用已装的 Node.js 版 SDK。PaperMap 不打包 SDK。可自行运行 `npm install -g @anthropic-ai/claude-agent-sdk`，或用 `OPC_CLAUDE_SDK_PATH` 指向包目录或 `sdk.mjs`。读取失败时显示原因并提供 Opus、Sonnet 和 Haiku 别名。 |
+| Claude Code | 优先通过[用户安装的 Python SDK](Claude-Agent-SDK-核对.md) 获取模型及推理档位，也可使用已装的 Node.js 版 SDK。PaperMap 不打包 SDK。可自行运行 `npm install -g @anthropic-ai/claude-agent-sdk`，或用 `OPC_CLAUDE_SDK_PATH` 指向包目录或 `sdk.mjs`。读取失败时显示原因并提供 Opus、Sonnet 和 Haiku 别名。 |
 | Codex | 使用实际对话所用的可执行文件运行 `codex debug models`，失败时尝试本机的 `models_cache.json`。缓存可能已过期。 |
 | Antigravity | 先读 `agy models` 的模型和档位组合。连接后以 ACP 会话提供的模型及推理选项为准。 |
 | DeepSeek Harness 和其他 ACP | 读取临时会话报告的选项。DeepSeek 没有官方 Key 时，优先使用可选的已登录账号线路。 |
 
 「管理 Agent」显示本机程序路径、版本、登录状态和模型清单状态。同一工具优先使用用户安装目录中的版本。「重新检测」更新程序和登录信息，「刷新模型清单」还会重新向引擎读取模型。无法确认的登录或版本会标为未知。自定义命令不会为检测版本而额外执行。模型是否能调用、额度和计费以服务商响应为准。
 
-本次沿用 [1.0.2 的操作与权限规则](v1.0.2.md) 和 [1.0.1 的快照与撤销规则](v1.0.1.md)。Codex 会话连续性已完成[初步评估](../PaperMap-Codex-app-server-评估-2026-12-22.md)，仍使用单轮执行方式。
+沿用 [1.0.2 的操作与权限规则](releases/v1.0.2.md) 和 [1.0.1 的快照与撤销规则](releases/v1.0.1.md)。Codex 会话连续性已完成[初步评估](PaperMap-Codex-app-server-评估-2026-12-22.md)，仍使用单轮执行方式。
 
 ## 执行、核对和继续任务
 

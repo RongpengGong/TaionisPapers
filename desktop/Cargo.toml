@@ -1,6 +1,6 @@
 [package]
 name = "papermap-desktop"
-version = "1.0.2"
+version = "1.0.3"
 license = "AGPL-3.0-or-later"
 publish = false
 edition = "2021"

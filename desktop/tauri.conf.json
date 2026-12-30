@@ -1,6 +1,6 @@
 {
   "productName": "Taionis Papers",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "identifier": "com.papermap.app",
   "build": { "frontendDist": "assets" },
   "app": {

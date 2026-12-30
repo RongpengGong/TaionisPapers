@@ -2,7 +2,7 @@
 
 **A local research library for macOS and Windows.** Compare PDFs, save passages with their page numbers and check the citations in a draft. Your papers, notes and reading history stay in a library on your computer.
 
-[Download Taionis Papers 1.0.2](https://github.com/RongpengGong/TaionisPapers/releases/tag/v1.0.2) · [What's new](docs/releases/v1.0.2.md#english) · [First steps](#try-it-with-one-paper)
+[Download Taionis Papers 1.0.3](https://github.com/RongpengGong/TaionisPapers/releases/tag/v1.0.3) · [What's new](docs/releases/v1.0.3.md#english) · [First steps](#try-it-with-one-paper)
 
 **Try it for your next journal club.** Choose a collection in Meetings to bring in its papers and subcollections. In Workbench, ask an agent to find conflicting results. Follow the excerpts back to the PDFs before deciding what belongs in your notes. By default, you review proposed library edits before they run.
 

@@ -2,7 +2,7 @@
 
 **在自己的电脑上读论文、整理证据、核对引用。** Taionis Papers 是一款适用于 macOS 和 Windows 的本地文献管理软件。两篇 PDF 可以并排读，摘录能带着页码存到同一个研究问题下。写稿时，点开一条引用就能回到原文，核对它究竟支持哪句话。
 
-[下载 Taionis Papers 1.0.2](https://github.com/RongpengGong/TaionisPapers/releases/tag/v1.0.2) · [新版变化](docs/releases/v1.0.2.md) · [安装后先试一篇](#安装后先试一篇)
+[下载 Taionis Papers 1.0.3](https://github.com/RongpengGong/TaionisPapers/releases/tag/v1.0.3) · [新版变化](docs/releases/v1.0.3.md) · [安装后先试一篇](#安装后先试一篇)
 
 **下次准备组会，可以从一个分组开始。** 在会议室选中分组，连同子分组里的论文一起加入讨论。打开工作台，让 Agent 找出结论不一致的研究。逐条回到 PDF 核对原文，再决定把哪些论文归入「待复核」。默认设置下，改动文献库前会先列出操作单，等你确认。
 
