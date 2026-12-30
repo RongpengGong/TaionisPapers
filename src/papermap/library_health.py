@@ -193,9 +193,9 @@ def storage_details(config) -> dict:
             con.execute("PRAGMA query_only=ON")
             # dbstat in aggregate mode reports all pages, including overflow pages.
             groups = dict(con.execute("""SELECT name,pgsize FROM dbstat WHERE aggregate=1 AND
-                (name='http_cache' OR name GLOB 'search_index_*' OR name GLOB 'search_han_*')"""))
+                (name IN ('http_cache','http_cache_z') OR name GLOB 'search_index_*' OR name GLOB 'search_han_*')"""))
             if groups:
-                result["http"] = groups.get("http_cache", 0)
+                result["http"] = groups.get("http_cache", 0) + groups.get("http_cache_z", 0)
                 result["fts"] = sum(size for name, size in groups.items() if name.startswith("search_"))
     except sqlite3.Error:
         pass  # Some SQLite builds omit the optional dbstat module.

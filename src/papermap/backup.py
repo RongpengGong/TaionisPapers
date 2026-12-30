@@ -235,10 +235,26 @@ def due(config) -> bool:
     return (datetime.now(timezone.utc) - auto[0]["when"]).total_seconds() >= s["every_hours"] * 3600 - 60
 
 
+def tidy_cache(registry: Registry, stop: threading.Event | None = None) -> None:
+    from .metadata import OK_TTL
+
+    done = registry.cache_maintain(OK_TTL, stop)
+    if stop is not None and stop.is_set():
+        return
+    freed = registry.reclaim_space()
+    if freed:
+        registry.log("info", f"Database compacted: {freed / 1048576:.0f} MB returned to the disk "
+                             f"({done['packed']} cached answers compressed, {done['expired']} expired)")
+
+
 def run_scheduler(config, registry: Registry, stop: threading.Event | None = None, interval_s: float = 1800) -> None:
     """Back up at startup when due, then check every half hour (catches up after sleep/shutdown)."""
     stop = stop or threading.Event()
     while not stop.is_set():
+        try:  # first, so that the backup is made from the smaller database
+            tidy_cache(registry, stop)
+        except Exception:  # noqa: BLE001 - only housekeeping
+            log.exception("cache cleanup failed")
         try:
             if due(config):
                 path = create(config, registry)

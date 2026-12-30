@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import threading
 import time
+import zlib
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -268,6 +270,15 @@ CREATE TABLE IF NOT EXISTS http_cache (
     url TEXT PRIMARY KEY,
     status INTEGER,
     body TEXT,
+    fetched_at REAL
+);
+
+-- Same answers, compressed (JSON shrinks about 10x). A separate table, so that an
+-- older app opening this library misses the cache instead of misreading it.
+CREATE TABLE IF NOT EXISTS http_cache_z (
+    url TEXT PRIMARY KEY,
+    status INTEGER,
+    body BLOB,
     fetched_at REAL
 );
 """
@@ -759,16 +770,62 @@ class Registry:
 
     # -- HTTP cache --------------------------------------------------------
     def cache_get(self, url: str, max_age_s: float) -> tuple[int, Any] | None:
-        row = self.one("SELECT status, body, fetched_at FROM http_cache WHERE url=?", (url,))
+        row = (self.one("SELECT status, body, fetched_at FROM http_cache_z WHERE url=?", (url,))
+               or self.one("SELECT status, body, fetched_at FROM http_cache WHERE url=?", (url,)))
         if row is None or time.time() - row["fetched_at"] > max_age_s:
             return None
-        return row["status"], json.loads(row["body"]) if row["body"] else None
+        body = row["body"]
+        if isinstance(body, bytes):
+            body = zlib.decompress(body)
+        return row["status"], json.loads(body) if body else None
 
     def cache_put(self, url: str, status: int, body: Any) -> None:
-        self.execute(
-            "INSERT OR REPLACE INTO http_cache(url, status, body, fetched_at) VALUES (?,?,?,?)",
-            (url, status, json.dumps(body) if body is not None else None, time.time()),
-        )
+        packed = zlib.compress(json.dumps(body).encode("utf-8")) if body is not None else None
+        self.execute("INSERT OR REPLACE INTO http_cache_z(url, status, body, fetched_at) VALUES (?,?,?,?)",
+                     (url, status, packed, time.time()))
+        self.execute("DELETE FROM http_cache WHERE url=?", (url,))
+
+    def cache_maintain(self, max_age_s: float, stop: threading.Event | None = None) -> dict[str, int]:
+        """Drop answers too old to be used and compress the ones older versions stored as plain text.
+
+        One row per transaction and compression outside the lock, so the window never waits for it.
+        Interrupted work simply continues next time.
+        """
+        cutoff = time.time() - max_age_s
+        expired = sum(max(0, self.execute(f"DELETE FROM {table} WHERE fetched_at < ?", (cutoff,)).rowcount)
+                      for table in ("http_cache", "http_cache_z"))
+        packed = 0
+        while not (stop and stop.is_set()):
+            row = self.one("SELECT url, status, body, fetched_at FROM http_cache LIMIT 1")
+            if row is None:
+                break
+            body = zlib.compress(row["body"].encode("utf-8")) if row["body"] else None
+            with self.transaction() as db:
+                # A fresh answer may have been stored meanwhile: never replace it with the old one.
+                db.execute("INSERT OR IGNORE INTO http_cache_z(url, status, body, fetched_at) VALUES (?,?,?,?)",
+                           (row["url"], row["status"], body, row["fetched_at"]))
+                db.execute("DELETE FROM http_cache WHERE url=?", (row["url"],))
+            packed += 1
+        return {"expired": expired, "packed": packed}
+
+    def reclaim_space(self, min_bytes: int = 64 * 1024 * 1024) -> int:
+        """Return a large amount of empty space in the database file to the disk (rarely needed)."""
+        with self._lock:
+            if self._closing or self.conn.in_transaction:
+                return 0
+            page, pages, free = (self.conn.execute(f"PRAGMA {name}").fetchone()[0]
+                                 for name in ("page_size", "page_count", "freelist_count"))
+            if free * page < min_bytes or free * 4 < pages:
+                return 0
+            # VACUUM writes a full copy first, then the same amount again through the WAL.
+            if shutil.disk_usage(self.db_path.parent).free < 3 * pages * page:
+                return 0
+            self._close_rank_reader()
+            self.conn.execute("VACUUM")
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            if self._core:
+                self._core.invalidate()
+            return free * page
 
     # -- fields / classification -----------------------------------------
     def sync_fields(self, taxonomy) -> None:
