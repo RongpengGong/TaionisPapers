@@ -958,3 +958,10 @@ mobile_lan.py 负责网络身份及勾选范围，mobile_sync.py 负责将页码
 - P3 自定义 ACP 标签走 i18n.L。Windows 发现避免重复 .exe 后缀，检查命令保留反斜杠。新增模拟发现与真实子进程双向管道测试，纳入现有 windows-latest 流程。此轮只在 macOS 本机执行，Windows 实机待验。desktop/src/main.rs 中交互终端由 macOS 条件编译。
 
 - DeepSeek Harness 桌面版与 ACP 配置独立。dsh.py 提取桌面 llm-pi-ai 的声明式模型定义和 apiKeyEnv 引用，生成临时 --patch，不读凭据文件、不覆盖 ACP 同名路由，也不引入桌面插件。用户明确选择后才使用自定义端点。手动刷新时，仅配置已变的空闲 Harness 连接会回收。
+
+## 30. 来源断线提醒、网络缓存与锁定依赖（2026-12-30）
+
+- **来源断线提醒**（`tracking.outages`，新文献页顶部）：某个来源从上次成功到最近一次尝试相隔 3 天以上且仍在报错时，显示断了几天、原因、从哪天补查；PubMed 断线期间若 Europe PMC 已补查，写明补到哪天。没有打开应用的日子不算。手机页面不显示原因和来源连接入口。
+- **网络缓存**：Crossref / OpenAlex 的回答压缩后存在 `http_cache_z`（约为原来的十分之一）；旧表 `http_cache` 只读取和逐条搬走，旧版应用打开新库只会查不到缓存。`backup.run_scheduler` 每半小时先调 `tidy_cache`：清掉 90 天以上的，空闲空间达到 64 MB 且占四分之一时整理数据库文件（`Registry.reclaim_space`），然后才备份。真实库副本实测 469 → 258 MB，共约 2 秒。
+- **锁定依赖**：发布构建按 `packaging/locks/<平台>.txt` 安装固定版本并核对哈希，初始版本取自 1.0.2 三个平台通过的 CI。改依赖后运行 `packaging/update_locks.py`，`--upgrade` 才会整体升级。`pyproject.toml` 仍是宽松范围，供从源码安装的人使用。
+- 测试：`tests/test_cache_and_outages.py`、`tests/test_build_locks.py`。

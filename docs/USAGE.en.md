@@ -138,6 +138,8 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python packaging/build.py
 ```
 
+Release builds install the exact versions in `packaging/locks/`. After changing dependencies in `pyproject.toml`, run `python packaging/update_locks.py` (needs uv). Add `--upgrade` to move everything to newer versions, then run all tests.
+
 Default builds require a Rust compiler and linker on the target OS. Native ranking also uses a C compiler and `sqlite3ext.h` to build the FTS5 adapter, with Python 3.12 or newer supporting extension loading at runtime. Desktop users need no compiler. For a build without Rust, skip the first two checks and pass `--python-only` to the build command.
 
 The default package compiles a Tauri host and bundles the local Python service. Source launches use the compatibility window.

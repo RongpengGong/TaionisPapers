@@ -257,6 +257,8 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python packaging/build.py
 ```
 
+发布用的安装包按 `packaging/locks/` 里的固定版本构建。改了 `pyproject.toml` 的依赖后运行 `python packaging/update_locks.py`（需要 uv）；加 `--upgrade` 可整体升级，升级后先跑全量测试。
+
 默认打包需要目标系统的 Rust 编译器和链接器。排序模块还会用系统 C 编译器和 `sqlite3ext.h` 构建 FTS5 接口，运行时需要支持加载扩展的 Python 3.12 或以上版本。桌面用户无需另装编译器。缺少 Rust 工具链时，跳过前两条检查，在打包命令后加 `--python-only`。
 
 默认打包会编译 Tauri 窗口程序，并将 Python 本机服务打入同一应用。命令行从源码直接启动仍可使用兼容窗口。
