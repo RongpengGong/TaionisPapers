@@ -105,13 +105,14 @@ def mount_tracking(app, config, registry, pipeline, render, csrf_token):
         digest = tracking.digest_for_page(registry)
         if digest:
             tracking_translate.for_page(pipeline, digest["items"], schedule=False)
+        sources = tracking.source_status(registry)
         return render(request, "tracking.html", status=status, items=items, item_ids={c["id"] for c in items},
                       focused=focused, can_focus=can_focus, include_read=read and focused,
                       offset=offset, page_size=page_size, has_next=has_next,
                       **tracking_translate.for_page(pipeline, items, schedule=not origin),
                       trial_settings=trial.settings(config),
                       counts=counts, folded=folded, show_all=bool(all), statuses=tracking.STATUSES, watches=tracking.watches(registry),
-                      sources=tracking.source_status(registry), kinds=tracking.KINDS,
+                      sources=sources, outages=tracking.outages(registry, sources), kinds=tracking.KINDS,
                       running=running(), origin=origin,
                       recovery=None if request.state.remote else tracking_recovery.coverage(registry),
                       proxy_configured=not request.state.remote and source_health.proxy_configured(),

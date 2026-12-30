@@ -4369,5 +4369,11 @@
 "学科手册": "Fachhandbuch",
 "匹配参考文献": "Quellen zuordnen",
 "建立学科": "Fach anlegen",
-"右下角的「后台任务」显示进行中、排队中和最近的任务。点击记录可回到对应页面。": "Unter „Hintergrundaufgaben“ unten rechts siehst du laufende, wartende und letzte Aufgaben. Ein Klick öffnet die zugehörige Seite."
+"右下角的「后台任务」显示进行中、排队中和最近的任务。点击记录可回到对应页面。": "Unter „Hintergrundaufgaben“ unten rechts siehst du laufende, wartende und letzte Aufgaben. Ein Klick öffnet die zugehörige Seite.",
+"{source} 已连续 {n} 天没有查成功（{reason}）。": "{source} antwortet seit {n} Tagen nicht ({reason}).",
+"{source} 已连续 {n} 天没有查成功。": "{source} antwortet seit {n} Tagen nicht.",
+"Europe PMC 已替它补查到 {day}，两边收录略有差异。": "Europe PMC hat bis {day} nachgesucht; die Abdeckung weicht leicht ab.",
+"下面的列表可能缺少它收录的文献。": "In der Liste unten können dort verzeichnete Arbeiten fehlen.",
+"连上后会从 {day} 起自动补查。": "Sobald die Quelle erreichbar ist, wird ab {day} nachgesucht.",
+"查看来源连接": "Verbindung zu den Quellen prüfen"
 }

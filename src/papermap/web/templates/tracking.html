@@ -21,6 +21,12 @@
     {% include "_tracking_network.html" %}
     <p class="small tr-live" id="tr-live" role="status" hidden></p>
   {% endif %}
+  {% for o in outages %}<div class="notice" data-outage="{{ o.name }}">
+    <b>{% if not request.state.remote and o.reasons %}{{ _("{source} 已连续 {n} 天没有查成功（{reason}）。", source=o.label, n=o.days, reason=_(o.reasons[0]|string)) }}{% else %}{{ _("{source} 已连续 {n} 天没有查成功。", source=o.label, n=o.days) }}{% endif %}</b>
+    {% if o.covered %}{{ _("Europe PMC 已替它补查到 {day}，两边收录略有差异。", day=o.covered) }}{% else %}{{ _("下面的列表可能缺少它收录的文献。") }}{% endif %}
+    {{ _("连上后会从 {day} 起自动补查。", day=o.since) }}
+    {% if not request.state.remote %}<a href="#tr-network" data-tr-network>{{ _("查看来源连接") }}</a>{% endif %}
+  </div>{% endfor %}
   {{ translation.status(brief=true) }}
   {% if not settings.enabled %}<div class="notice">{{ _("新文献追踪已在设置中关闭，不会自动检查。") }}</div>{% endif %}
 

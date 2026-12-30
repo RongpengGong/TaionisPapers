@@ -1215,6 +1215,35 @@ def source_status(registry: Registry) -> list[dict]:
     return out
 
 
+OUTAGE_DAYS = 3
+
+
+def outages(registry: Registry, status: list[dict] | None = None) -> list[dict]:
+    """Sources that kept failing for days, so that a list that looks complete is not mistaken for one.
+
+    Days count from the last success to the last attempt: days when the app was closed after that
+    attempt say nothing about the source. ``covered`` is the date Europe PMC has caught up to for
+    every failing PubMed watch (empty when any of them is not covered).
+    """
+    out = []
+    for s in source_status(registry) if status is None else status:
+        if s["name"] == "europepmc" or not s.get("errs") or not s.get("newest") or not s.get("ran"):
+            continue
+        days = (date.fromisoformat(s["ran"][:10]) - date.fromisoformat(s["newest"])).days
+        if days < OUTAGE_DAYS:
+            continue
+        covered = ""
+        if s["name"] == "pubmed":
+            dates = [recovery.checkpoint(w) if w["checked"] else "" for w in
+                     recovery.pending(registry, date.today(), force=True)]
+            covered = min(dates, default="")
+            if covered <= s["newest"]:
+                covered = ""
+        out.append({"name": s["name"], "label": s["label"], "days": days, "since": s["newest"],
+                    "reasons": list(s["failures"]), "covered": covered})
+    return out
+
+
 def decide(registry: Registry, cid: int, action: str) -> None:
     if action not in ("later", "dismissed", "new", "wanted"):
         raise ValueError("无效的操作")

@@ -4369,5 +4369,11 @@
 "学科手册": "Field handbook",
 "匹配参考文献": "Match references",
 "建立学科": "Create field",
-"右下角的「后台任务」显示进行中、排队中和最近的任务。点击记录可回到对应页面。": "Use Background tasks in the lower-right corner to see running, queued and recent tasks. Select an entry to open its page."
+"右下角的「后台任务」显示进行中、排队中和最近的任务。点击记录可回到对应页面。": "Use Background tasks in the lower-right corner to see running, queued and recent tasks. Select an entry to open its page.",
+"{source} 已连续 {n} 天没有查成功（{reason}）。": "{source} has not answered for {n} days ({reason}).",
+"{source} 已连续 {n} 天没有查成功。": "{source} has not answered for {n} days.",
+"Europe PMC 已替它补查到 {day}，两边收录略有差异。": "Europe PMC has filled in up to {day}; its coverage differs slightly.",
+"下面的列表可能缺少它收录的文献。": "Papers indexed there may be missing from the list below.",
+"连上后会从 {day} 起自动补查。": "Once it is reachable, the search resumes from {day}.",
+"查看来源连接": "Check source connections"
 }

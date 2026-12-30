@@ -46,6 +46,8 @@
     document.getElementById("tr-network-jump").addEventListener("click", () => {
       expand(true); opener.scrollIntoView({block:"start"}); opener.focus({preventScroll:true});
     });
+    for (const link of root.querySelectorAll?.("[data-tr-network]") || [])
+      link.addEventListener("click", e => { e.preventDefault(); expand(true); opener.focus({preventScroll: true}); });
     if (location.hash === "#tr-network") expand(true);
     auto.addEventListener("change", async () => {
       const enabled = auto.checked;
