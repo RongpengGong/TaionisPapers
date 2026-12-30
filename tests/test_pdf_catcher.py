@@ -77,7 +77,8 @@ def test_a_paper_the_user_is_downloading_matches_on_title_and_watching_catches_n
         st = c.post(f"/api/awaiting/{pid}/watch", json={"csrf": tok}).json()
         assert st["watching"] and st["armed_until"] and st["folder"] == str(dl)
         shutil.copy(pdfs["nodoi"], dl / "thesis (1).pdf")  # the browser's new download
-        assert _wait(lambda: registry.get_paper(pid)["status"] != "awaiting_pdf")
+        # the paper is saved first, the catcher's own state follows a moment later
+        assert _wait(lambda: any(hit["paper_id"] == pid for hit in catcher.status()["caught"]))
         st = c.get(f"/api/awaiting/status?paper={pid}").json()
         assert st["paper_status"] != "awaiting_pdf" and st["armed_until"] is None and st["caught"][-1]["paper_id"] == pid
         assert (dl / "thesis (1).pdf").exists()
